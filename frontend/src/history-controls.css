@@ -1,0 +1,64 @@
+.history-resize-handle {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.history-resize-handle::before { content: ''; background: var(--line, #e3e8f0); pointer-events: none; }
+.history-resize-handle[data-axis='x'] { cursor: col-resize; }
+.history-resize-handle[data-axis='x']::before { width: 1px; height: 100%; }
+.history-resize-handle[data-axis='y'] { cursor: row-resize; }
+.history-resize-handle[data-axis='y']::before { width: 100%; height: 1px; }
+.history-resize-handle:hover::before,
+.history-resize-handle[data-dragging]::before { background: #5a81cd; }
+.history-resize-handle:focus-visible { outline: 2px solid #5a81cd; outline-offset: -2px; }
+
+.ref-overflow-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: #e9eef7;
+  color: #485b78;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.ref-overflow-trigger:hover,
+.ref-overflow-trigger[aria-expanded='true'] { color: #174dba; background: #dce7ff; }
+
+.ref-overflow-panel {
+  position: fixed;
+  z-index: 10;
+  visibility: hidden;
+  box-sizing: border-box;
+  width: min(280px, calc(100% - 16px));
+  padding: 7px;
+  border: 1px solid var(--line, #e3e8f0);
+  border-radius: 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--canvas, #fff);
+  color: #25334a;
+  box-shadow: 0 5px 17px #25334a25;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.ref-overflow-panel:focus-visible { outline: 2px solid #5a81cd; outline-offset: -2px; }
+.ref-overflow-title { margin: 0; padding: 3px 5px 6px; color: var(--muted, #596981); font-size: 11px; font-weight: 650; }
+.ref-overflow-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ref-overflow-item { display: grid; grid-template-columns: 50px minmax(0, 1fr); align-items: start; gap: 6px; padding: 3px 5px; }
+.ref-overflow-kind { width: fit-content; padding: 1px 4px; border-radius: 4px; font-size: 10px; line-height: 15px; white-space: nowrap; }
+.ref-overflow-kind[data-kind='branch'] { color: #22694f; background: #e3f2eb; }
+.ref-overflow-kind[data-kind='remote'] { color: #305887; background: #e8f0fc; }
+.ref-overflow-kind[data-kind='tag'] { color: #765719; background: #f8eed9; }
+.ref-overflow-name { overflow-wrap: anywhere; font-family: var(--mono, monospace); font-size: 11px; line-height: 17px; }

@@ -1,0 +1,7 @@
+node_modules/
+/frontend/dist/
+/desktop/target/
+/desktop/gen/schemas/
+/artifacts/
+.DS_Store
+concept-map.md

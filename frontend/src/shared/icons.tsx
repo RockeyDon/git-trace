@@ -1,0 +1,19 @@
+const paths = {
+  history: <><circle cx="12" cy="12" r="8" /><path d="M12 7.8v4.5l3 1.7" /></>,
+  branch: <><circle cx="7" cy="5" r="2" /><circle cx="17" cy="6" r="2" /><circle cx="7" cy="19" r="2" /><path d="M7 7v10m10-9c0 5-10 2-10 7" /></>,
+  remote: <><rect x="3.5" y="4.5" width="17" height="11" rx="2" /><path d="M8 19.5h8M12 15.5v4" /></>,
+  tag: <><path d="M3.5 4.5h8l8 8-7 7-9-9z" /><circle cx="7.5" cy="8.5" r=".8" /></>,
+  repository: <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />,
+  commit: <><path d="M12 3v5m0 8v5" /><circle cx="12" cy="12" r="4" /></>,
+  diff: <path d="m9 7-5 5 5 5m6-10 5 5-5 5" />,
+  file: <path d="M7 3.5h6l5 5V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5zm6 0v5h5" />,
+  stage: <path d="M6 12h12M12 6v12" />,
+  unstage: <path d="M6 12h12" />,
+};
+
+export type IconName = keyof typeof paths;
+
+export function Icon({ name }: { name: IconName }) {
+  return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round"
+    strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}

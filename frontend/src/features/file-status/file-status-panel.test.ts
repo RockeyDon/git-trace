@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createFileStatusStore } from './file-status';
-import type { FileDiff } from './history';
+import { createFileStatusStore, type StatusApi } from './file-status-store';
+import type { FileDiff } from '../../shared/diff';
 
-type Api = Parameters<typeof createFileStatusStore>[0];
+type Api = StatusApi;
 type Snapshot = Awaited<ReturnType<Api['loadStatus']>>;
 const entry = (id: string, path: string, group: 'staged' | 'unstaged', actionable = true): Snapshot['entries'][number] =>
   ({ id, path, group, status: 'M', oldPath: null, actionable });
@@ -37,6 +37,7 @@ describe('file status panel store', () => {
     await store.open();
     const poll = store.poll();
     await store.poll();
+    expect(store.getSnapshot().loading).toBe(false);
     expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff('original') });
     refresh.resolve(next);
     await poll;
@@ -50,6 +51,22 @@ describe('file status panel store', () => {
     expect(api.loadStatus).toHaveBeenCalledTimes(2);
     write.resolve({ snapshotId: '3', entries: [] });
     await staging;
+  });
+  it('keeps actions visually available and uses the newest snapshot for a click during polling', async () => {
+    const { api, store } = setup();
+    const file = entry('before', 'sample.txt', 'unstaged');
+    const refreshed = entry('after', 'sample.txt', 'unstaged');
+    const status = deferred<Snapshot>();
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: '1', entries: [file] }).mockReturnValueOnce(status.promise);
+    api.setStaged.mockResolvedValueOnce({ snapshotId: '3', entries: [] });
+    await store.open();
+    const poll = store.poll();
+    expect(store.getSnapshot().loading).toBe(false);
+    const action = store.changeStage(file);
+    expect(api.setStaged).not.toHaveBeenCalled();
+    status.resolve({ snapshotId: '2', entries: [refreshed] });
+    await Promise.all([poll, action]);
+    expect(api.setStaged).toHaveBeenCalledExactlyOnceWith('2', 'after', true);
   });
   it('ignores a previous opening and an earlier manual refresh', async () => {
     const { api, store } = setup();

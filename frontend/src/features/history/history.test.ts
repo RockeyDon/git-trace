@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FileDiff } from '../../shared/diff';
 import { createHistoryStore as createStore, historyIdleMs } from './history';
-import type { CommitDetail, FileDiff, History, HistoryCursor } from './history';
+import type { CommitDetail, History, HistoryCursor } from './history';
 
 function deferred<T>() {
   let resolve!: (data: T) => void;

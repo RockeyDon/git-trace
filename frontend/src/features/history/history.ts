@@ -1,3 +1,4 @@
+import type { FileDiff } from '../../shared/diff';
 import { createGraphBuilder, type GraphCheckpoint, type GraphRow } from './graph';
 
 export type CommitEntry = { oid: string; parents: string[]; subject: string; author: string; date: string };
@@ -9,7 +10,6 @@ export type History = {
 };
 export type ChangedFile = { status: string; path: string; oldPath: string | null };
 export type CommitDetail = CommitEntry & { email: string; message: string; files: ChangedFile[] };
-export type FileDiff = { kind: 'text' | 'binary' | 'empty' | 'tooLarge'; text: string };
 export type HistoryApi = {
   loadHistory(cursor: HistoryCursor | null): Promise<History>;
   loadCommit(oid: string): Promise<CommitDetail>;
@@ -17,7 +17,7 @@ export type HistoryApi = {
 };
 export type LoadState<T> = { kind: 'idle' } | { kind: 'pending' } | { kind: 'ready'; data: T } | { kind: 'error'; message: string };
 export type CachedPage = { commits: CommitEntry[]; graphRows: GraphRow[]; checkpoint: GraphCheckpoint };
-type HistoryState = {
+export type HistorySnapshot = {
   history: LoadState<History>;
   pages: ReadonlyMap<number, CachedPage>;
   rowCount: number;
@@ -38,7 +38,7 @@ const errorMessage = (error: unknown) => error instanceof Error ? error.message 
 const pageStart = (index: number) => Math.floor(index / historyPageSize) * historyPageSize;
 
 export function createHistoryStore(api: HistoryApi) {
-  let state: HistoryState = {
+  let state: HistorySnapshot = {
     history: idle, pages: new Map(), rowCount: 0, selectedIndex: -1, selectionVersion: 0,
     nextPage: idle, commit: idle, diff: idle, oid: null, fileIndex: null,
   };
@@ -57,7 +57,7 @@ export function createHistoryStore(api: HistoryApi) {
   let pageSettled = Promise.resolve();
   let readViewport: (() => { first: number; last: number }) | undefined;
 
-  function update(patch: Partial<HistoryState>) {
+  function update(patch: Partial<HistorySnapshot>) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   }
@@ -268,3 +268,5 @@ export function createHistoryStore(api: HistoryApi) {
     },
   };
 }
+
+export type HistoryStore = ReturnType<typeof createHistoryStore>;

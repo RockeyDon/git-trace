@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { CommitDetail, FileDiff, History, HistoryApi } from './history';
+import type { FileDiff } from '../../shared/diff';
+import type { CommitDetail, History, HistoryApi } from './history';
 
 export const historyApi: HistoryApi = {
   loadHistory: (cursor) => invoke<History>('load_history', { cursor }),

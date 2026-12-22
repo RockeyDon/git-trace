@@ -1,0 +1,14 @@
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  --font-size-body: 13px;
+  --font-size-small: 11px;
+  --font-size-label: 12px;
+  --font-size-compact: 10px;
+  --font-size-heading: 14px;
+  --font-weight-semibold: 650;
+  --primary-header-height: 36px;
+  --section-header-height: 34px;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-body);
+}

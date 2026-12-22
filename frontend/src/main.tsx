@@ -1,5 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import { App } from './app';
-import './style.css';
+import './styles/colors.css';
+import './styles/typography.css';
+import './styles/base.css';
+import './shared/ui.css';
+import { App } from './app/app';
 
 createRoot(document.getElementById('root')!).render(<App />);

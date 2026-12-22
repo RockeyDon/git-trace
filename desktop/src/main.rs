@@ -2,15 +2,42 @@ mod commands;
 mod file_status;
 mod history;
 mod repository;
+mod sidebar;
 
 use file_status::{FileStatus, FileStatusState};
 use history::{CommitDetail, Cursor, History};
 use repository::{FileDiff, Repository};
+use sidebar::{LocalBranches, RepositoryInfo, SidebarRef, StashEntry};
 use tauri::Manager;
 
 #[tauri::command]
 async fn load_history(cursor: Option<Cursor>) -> Result<History, String> {
     run_git(move |repository| repository.load_history(cursor)).await
+}
+
+#[tauri::command]
+async fn load_repository_info() -> Result<RepositoryInfo, String> {
+    run_git(|repository| repository.load_repository_info()).await
+}
+
+#[tauri::command]
+async fn load_local_branches() -> Result<LocalBranches, String> {
+    run_git(|repository| repository.load_local_branches()).await
+}
+
+#[tauri::command]
+async fn load_remote_branches() -> Result<Vec<SidebarRef>, String> {
+    run_git(|repository| repository.load_remote_branches()).await
+}
+
+#[tauri::command]
+async fn load_tags() -> Result<Vec<SidebarRef>, String> {
+    run_git(|repository| repository.load_tags()).await
+}
+
+#[tauri::command]
+async fn load_stashes() -> Result<Vec<StashEntry>, String> {
+    run_git(|repository| repository.load_stashes()).await
 }
 
 #[tauri::command]
@@ -69,6 +96,11 @@ fn main() {
         .manage(std::sync::Arc::new(commands::CommandsState::default()))
         .invoke_handler(tauri::generate_handler![
             load_history,
+            load_repository_info,
+            load_local_branches,
+            load_remote_branches,
+            load_tags,
+            load_stashes,
             load_commit,
             load_file_diff,
             load_file_status,

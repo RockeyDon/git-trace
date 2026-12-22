@@ -6,11 +6,14 @@ import { CommandPanel } from '../features/commands';
 import { IconButton } from '../shared/icon-button';
 import { useElementSize } from '../shared/element-size';
 import { ResizeHandle } from '../shared/resize-handle';
-import { RepositorySidebar } from './repository-sidebar';
+import { RepositorySidebar } from '../features/repository-sidebar';
 import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
 
 export function App() {
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(208);
+  const [shell, shellSize] = useElementSize();
   const [statusOpen, setStatusOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commandsOpen, setCommandsOpen] = useState(false);
@@ -27,8 +30,15 @@ export function App() {
   const total = Math.max(0, size.width - 14 - Math.max(0, visible.length - 1) * dividerWidth);
   const widths = panelWidths(visible, total, weights);
   const trackWidth = visible.reduce((sum, id) => sum + widths[id], 0) + Math.max(0, visible.length - 1) * dividerWidth;
-  return <div className="dock-shell">
-    <RepositorySidebar store={historyStore} />
+  const sidebarMax = Math.max(164, Math.min(480, shellSize.width - panelMinimum - dividerWidth));
+  const actualSidebarWidth = Math.min(sidebarWidth, sidebarMax);
+  return <div ref={shell} className="dock-shell" data-sidebar-open={sidebarOpen}
+    style={{ '--sidebar-width': `${actualSidebarWidth}px` } as CSSProperties}>
+    <div id="repository-sidebar" className="sidebar-slot" hidden={!sidebarOpen}>
+      <RepositorySidebar open={sidebarOpen} />
+    </div>
+    {sidebarOpen && <ResizeHandle axis="x" label="调整侧栏宽度" className="sidebar-divider" min={164} max={sidebarMax}
+      value={actualSidebarWidth} onChange={setSidebarWidth} />}
     <div ref={surface} className="dock-surface">
     <div className="dock-track" style={{ '--dock-track-width': `${trackWidth}px` } as CSSProperties}>
       {visible.length === 0 && <div className="dock-empty">
@@ -53,6 +63,7 @@ export function App() {
     </div>
     <footer className="dock-bar" aria-label="面板工具栏">
       <div className="dock-buttons">
+        <IconButton icon="sidebar" label="侧栏" aria-expanded={sidebarOpen} aria-controls="repository-sidebar" onClick={() => setSidebarOpen(value => !value)} />
         <IconButton icon="file" label="文件状态" aria-expanded={statusOpen} aria-controls="dock-file-status" onClick={() => setStatusOpen(value => !value)} />
         <IconButton icon="history" label="提交历史" aria-expanded={historyOpen} aria-controls="dock-history" onClick={() => setHistoryOpen(value => !value)} />
         <IconButton icon="terminal" label="命令" aria-expanded={commandsOpen} aria-controls="dock-commands" onClick={() => setCommandsOpen(value => !value)} />

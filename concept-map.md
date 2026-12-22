@@ -19,3 +19,8 @@
 - **入口**: `desktop/src/commands/` 与 `frontend/src/features/commands/`
 - **描述**: 扫描系统 Shell，在固定仓库启动 PTY，处理输入、输出确认、尺寸和进程清理。
 - **更新**: 2026-12-22
+
+### 仓库侧栏数据
+- **入口**: `desktop/src/sidebar.rs`，对应前端 `frontend/src/features/repository-sidebar/`
+- **描述**: 五秒有界读取项目、本地分支、远程分支、标签和贮藏，供侧栏独立懒加载。
+- **更新**: 2026-12-22

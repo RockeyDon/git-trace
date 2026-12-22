@@ -12,6 +12,10 @@ const paths = {
   terminal: <><path d="m5 7 5 5-5 5M13 17h6" /><rect x="2.5" y="3.5" width="19" height="17" rx="2" /></>,
   play: <path d="m8 5 11 7-11 7z" />,
   chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronRight: <path d="m9 6 6 6-6 6" />,
+  search: <><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></>,
+  sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
+  stash: <><path d="M4 8h16v12H4zM3 4h18v4H3zM9 12h6" /></>,
   check: <path d="m5 12 4 4L19 6" />,
   refresh: <><path d="M20 6v5h-5M4 18v-5h5" /><path d="M5.1 8A7 7 0 0 1 17 5.5L20 11M4 13l3 5.5A7 7 0 0 0 18.9 16" /></>,
 };

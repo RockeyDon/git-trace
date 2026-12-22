@@ -1,44 +1,61 @@
 import { useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { HistoryWorkspace, useHistoryWorkspace } from '../features/history';
 import { FileStatusPanel } from '../features/file-status/file-status-panel';
+import { CommandPanel } from '../features/commands';
 import { IconButton } from '../shared/icon-button';
 import { useElementSize } from '../shared/element-size';
 import { ResizeHandle } from '../shared/resize-handle';
 import { RepositorySidebar } from './repository-sidebar';
+import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
 
 export function App() {
   const [statusOpen, setStatusOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
-  const [statusRatio, setStatusRatio] = useState(1 / 2.2);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [weights, setWeights] = useState<PanelWeights>({ status: 1, history: 1.2, commands: 1 });
   const [surface, size] = useElementSize();
   const historyStore = useHistoryWorkspace();
-  const paired = statusOpen && historyOpen;
-  const width = Math.max(0, size.width - 21); // Two 7px insets and the 7px splitter.
-  const half = Math.floor(width / 2);
-  const min = Math.min(290, half);
-  const max = width - Math.min(300, half);
-  const statusWidth = Math.max(min, Math.min(max, Math.round(width * statusRatio)));
+  const opened: Record<PanelId, boolean> = { status: statusOpen, history: historyOpen, commands: commandsOpen };
+  const panels: { id: PanelId; label: string; elementId: string; content: ReactNode }[] = [
+    { id: 'status', label: '文件状态', elementId: 'dock-file-status', content: <FileStatusPanel open={statusOpen} /> },
+    { id: 'history', label: '提交历史', elementId: 'dock-history', content: <HistoryWorkspace open={historyOpen} store={historyStore} /> },
+    { id: 'commands', label: '命令', elementId: 'dock-commands', content: <CommandPanel open={commandsOpen} /> },
+  ];
+  const visible = panels.filter(panel => opened[panel.id]).map(panel => panel.id);
+  const total = Math.max(0, size.width - 14 - Math.max(0, visible.length - 1) * dividerWidth);
+  const widths = panelWidths(visible, total, weights);
+  const trackWidth = visible.reduce((sum, id) => sum + widths[id], 0) + Math.max(0, visible.length - 1) * dividerWidth;
   return <div className="dock-shell">
     <RepositorySidebar store={historyStore} />
-    <div ref={surface} className="dock-surface" data-paired={paired} style={{ '--dock-status-width': width ? `${statusWidth}px` : '45%' } as CSSProperties}>
-      {!statusOpen && !historyOpen && <div className="dock-empty">
+    <div ref={surface} className="dock-surface">
+    <div className="dock-track" style={{ '--dock-track-width': `${trackWidth}px` } as CSSProperties}>
+      {visible.length === 0 && <div className="dock-empty">
         <span>从右下角打开面板</span>
       </div>}
-      <section id="dock-file-status" className="dock-pane dock-status" aria-label="文件状态" hidden={!statusOpen}>
-        <FileStatusPanel open={statusOpen} />
-      </section>
-      {paired && <ResizeHandle axis="x" label="调整文件状态与提交历史宽度" className="dock-divider" min={min} max={max} value={statusWidth}
-        onChange={value => { if (width) setStatusRatio(value / width); }} />}
-      <section id="dock-history" className="dock-pane dock-history" aria-label="历史" data-closed={!historyOpen} inert={!historyOpen}>
-        <HistoryWorkspace open={historyOpen} store={historyStore} />
-      </section>
+      {panels.map(panel => {
+        const at = visible.indexOf(panel.id);
+        const previous = visible[at - 1];
+        const previousLabel = panels.find(item => item.id === previous)?.label;
+        return <div className="dock-slot" key={panel.id}>
+          {at > 0 && <ResizeHandle axis="x" label={`调整${previousLabel}与${panel.label}宽度`} className="dock-divider"
+            min={panelMinimum} max={widths[previous] + widths[panel.id] - panelMinimum} value={widths[previous]}
+            onChange={value => setWeights(current => ({ ...current, ...Object.fromEntries(visible.map(id => [id, widths[id]])),
+              [previous]: value, [panel.id]: widths[previous] + widths[panel.id] - value }))} />}
+          <section id={panel.elementId} className={`dock-pane dock-${panel.id}`} aria-label={panel.label}
+            data-closed={!opened[panel.id]} inert={!opened[panel.id]} style={{ width: widths[panel.id] || '100%' }}>
+            {panel.content}
+          </section>
+        </div>;
+      })}
+    </div>
     </div>
     <footer className="dock-bar" aria-label="面板工具栏">
       <div className="dock-buttons">
         <IconButton icon="file" label="文件状态" aria-expanded={statusOpen} aria-controls="dock-file-status" onClick={() => setStatusOpen(value => !value)} />
         <IconButton icon="history" label="提交历史" aria-expanded={historyOpen} aria-controls="dock-history" onClick={() => setHistoryOpen(value => !value)} />
+        <IconButton icon="terminal" label="命令" aria-expanded={commandsOpen} aria-controls="dock-commands" onClick={() => setCommandsOpen(value => !value)} />
       </div>
     </footer>
   </div>;

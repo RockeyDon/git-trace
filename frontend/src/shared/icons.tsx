@@ -9,6 +9,11 @@ const paths = {
   file: <path d="M7 3.5h6l5 5V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5zm6 0v5h5" />,
   stage: <path d="M6 12h12M12 6v12" />,
   unstage: <path d="M6 12h12" />,
+  terminal: <><path d="m5 7 5 5-5 5M13 17h6" /><rect x="2.5" y="3.5" width="19" height="17" rx="2" /></>,
+  play: <path d="m8 5 11 7-11 7z" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  check: <path d="m5 12 4 4L19 6" />,
+  refresh: <><path d="M20 6v5h-5M4 18v-5h5" /><path d="M5.1 8A7 7 0 0 1 17 5.5L20 11M4 13l3 5.5A7 7 0 0 0 18.9 16" /></>,
 };
 
 export type IconName = keyof typeof paths;

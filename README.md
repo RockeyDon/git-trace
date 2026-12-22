@@ -1,6 +1,6 @@
 # GitTrace
 
-macOS ARM64 上的 Git 历史与文件状态工具，固定打开 `knowledge-admin`，不联网。
+macOS ARM64 上的 Git 历史、文件状态与命令工具，固定打开 `knowledge-admin`。
 
 - 上方提交图展示本地分支、远端跟踪分支和标签可达的历史。拖动表头边缘调整列宽；图列默认较窄，可拉宽查看更多轨道；点击 `+N` 查看提交的全部引用。
 - 历史先读取 30 条，滚动接近底部再向 Rust 请求下一页。Git 按首次打开时的引用快照重新遍历到该页；应用不在后端缓存整段历史，前端只渲染可视区域附近的行。
@@ -10,10 +10,13 @@ macOS ARM64 上的 Git 历史与文件状态工具，固定打开 `knowledge-adm
 - 选中文件查看统一 Diff。合并提交按第一父提交比较；根提交按空树比较。二进制或超过 1 MiB 的 Diff 会明确提示。
 - 固定仓库路径定义在 Rust 后端；重新打开应用以读取最新提交。
 - 从右下角的文件和时钟图标分别展开「文件状态」和「提交历史」，可以同时打开。文件状态支持查看差异、逐文件暂存和取消暂存；只有点击相应操作才更新暂存区，不覆盖工作区，也不创建提交。
+- 终端图标打开「命令」，位于提交历史右侧。首次打开使用系统默认交互式登录 Shell，在仓库根目录启动；右上选择系统扫描到的 Shell，切换会重启终端。工具选择仅在当前应用会话内保留。
+- 收起命令面板会保留终端进程、当前目录和最多 5,000 行滚屏历史；退出应用会清理进程。命令直接使用个人 Shell 环境，可执行交互式 Git 和其他命令。
+- 三个面板可以独立开关，相邻中线可调宽。窄窗口三开时可横向滚动查看。
 
 ## 前端结构
 
-窗口壳在 `frontend/src/app/`，历史和文件状态在 `frontend/src/features/`，共用控件和 Diff 在 `frontend/src/shared/`。颜色统一放在 `frontend/src/styles/colors.css`，字号与标题层级统一放在 `frontend/src/styles/typography.css`；功能样式通过语义变量引用它们。
+窗口壳在 `frontend/src/app/`，历史、文件状态和命令在 `frontend/src/features/`，共用控件和 Diff 在 `frontend/src/shared/`。颜色统一放在 `frontend/src/styles/colors.css`，字号与标题层级统一放在 `frontend/src/styles/typography.css`；功能样式通过语义变量引用它们。
 
 ## 本地运行与打包
 

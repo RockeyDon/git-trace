@@ -14,3 +14,8 @@
 - **入口**: `desktop/src/file_status.rs` 与 `frontend/src/features/file-status/file-status-panel.tsx`
 - **描述**: 读取工作区和暂存区变更，查看其差异并按文件更新暂存区。
 - **更新**: 2026-12-22
+
+### 交互命令终端
+- **入口**: `desktop/src/commands/` 与 `frontend/src/features/commands/`
+- **描述**: 扫描系统 Shell，在固定仓库启动 PTY，处理输入、输出确认、尺寸和进程清理。
+- **更新**: 2026-12-22

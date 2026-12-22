@@ -64,4 +64,24 @@
   --graph-lane-6: #278baf;
   --graph-lane-7: #ad694a;
   --graph-lane-8: #62852e;
+  --terminal-bg: #fff;
+  --terminal-fg: #263548;
+  --terminal-cursor: #2859b6;
+  --terminal-selection: #b9cef080;
+  --terminal-ansi-black: #243040;
+  --terminal-ansi-red: #b43449;
+  --terminal-ansi-green: #24724c;
+  --terminal-ansi-yellow: #8c6718;
+  --terminal-ansi-blue: #2859b6;
+  --terminal-ansi-magenta: #8857a5;
+  --terminal-ansi-cyan: #237e8e;
+  --terminal-ansi-white: #b8c2cf;
+  --terminal-ansi-bright-black: #647186;
+  --terminal-ansi-bright-red: #ce4b61;
+  --terminal-ansi-bright-green: #33865e;
+  --terminal-ansi-bright-yellow: #a97c1c;
+  --terminal-ansi-bright-blue: #4978c9;
+  --terminal-ansi-bright-magenta: #9d6abb;
+  --terminal-ansi-bright-cyan: #358e9e;
+  --terminal-ansi-bright-white: #e9eef5;
 }

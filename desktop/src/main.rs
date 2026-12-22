@@ -1,3 +1,4 @@
+mod commands;
 mod file_status;
 mod history;
 mod repository;
@@ -65,14 +66,27 @@ async fn run_git<T: Send + 'static>(
 fn main() {
     tauri::Builder::default()
         .manage(FileStatusState::default())
+        .manage(std::sync::Arc::new(commands::CommandsState::default()))
         .invoke_handler(tauri::generate_handler![
             load_history,
             load_commit,
             load_file_diff,
             load_file_status,
             load_worktree_diff,
-            set_file_staged
+            set_file_staged,
+            commands::list_shells,
+            commands::open_terminal,
+            commands::write_terminal,
+            commands::resize_terminal,
+            commands::acknowledge_terminal,
+            commands::close_terminal
         ])
-        .run(tauri::generate_context!())
-        .expect("could not run GitTrace");
+        .build(tauri::generate_context!())
+        .expect("could not run GitTrace")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<std::sync::Arc<commands::CommandsState>>()
+                    .shutdown();
+            }
+        });
 }

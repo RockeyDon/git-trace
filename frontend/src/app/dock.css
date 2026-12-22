@@ -1,9 +1,9 @@
 .dock-shell { display: grid; grid-template: minmax(0, 1fr) 31px / 208px minmax(0, 1fr); height: 100%; background: var(--window-bg); }
-.dock-surface { position: relative; display: flex; min-width: 0; min-height: 0; padding: 7px 7px 0; overflow: hidden; }
-.dock-pane { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--frame-line); border-radius: 7px 7px 0 0; background: var(--canvas); }
-.dock-status[hidden] { display: none; }
-.dock-history[data-closed='true'] { position: absolute; inset: 7px 7px 0; visibility: hidden; pointer-events: none; }
-.dock-surface[data-paired='true'] .dock-status { flex: 0 0 var(--dock-status-width); }
+.dock-surface { position: relative; display: flex; min-width: 0; min-height: 0; padding: 7px 7px 0; overflow-x: auto; overflow-y: hidden; }
+.dock-track { position: relative; display: flex; flex: none; width: max(100%, var(--dock-track-width)); min-height: 0; height: 100%; }
+.dock-slot { display: contents; }
+.dock-pane { flex: none; min-height: 0; overflow: hidden; border: 1px solid var(--frame-line); border-radius: 7px 7px 0 0; background: var(--canvas); }
+.dock-pane[data-closed='true'] { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .dock-divider { flex: 0 0 7px; }
 .dock-divider:not(:hover):not([data-dragging])::before { background: transparent; }
 .dock-empty { align-self: center; flex: 1; display: grid; justify-items: center; gap: 5px; color: var(--muted); }

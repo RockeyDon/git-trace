@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createFileStatusStore } from './file-status';
+import type { FileDiff } from './history';
+
+type Api = Parameters<typeof createFileStatusStore>[0];
+type Snapshot = Awaited<ReturnType<Api['loadStatus']>>;
+const entry = (id: string, path: string, group: 'staged' | 'unstaged', actionable = true): Snapshot['entries'][number] =>
+  ({ id, path, group, status: 'M', oldPath: null, actionable });
+const diff = (text: string): FileDiff => ({ kind: 'text', text });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function setup() {
+  const api = {
+    loadStatus: vi.fn<Api['loadStatus']>(),
+    loadDiff: vi.fn<Api['loadDiff']>().mockResolvedValue(diff('patch')),
+    setStaged: vi.fn<Api['setStaged']>(),
+  };
+  return { api, store: createFileStatusStore(api) };
+}
+
+describe('file status panel store', () => {
+  it('polls without clearing the displayed diff or racing a write', async () => {
+    const { api, store } = setup();
+    const file = entry('a', 'sample.txt', 'unstaged');
+    const next = { snapshotId: '2', entries: [file] };
+    const refresh = deferred<Snapshot>();
+    const changed = deferred<FileDiff>();
+    const write = deferred<Snapshot>();
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: '1', entries: [file] }).mockReturnValueOnce(refresh.promise);
+    api.loadDiff.mockResolvedValueOnce(diff('original')).mockReturnValueOnce(changed.promise);
+    api.setStaged.mockReturnValueOnce(write.promise);
+    await store.open();
+    const poll = store.poll();
+    await store.poll();
+    expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff('original') });
+    refresh.resolve(next);
+    await poll;
+    await store.poll();
+    expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff('original') });
+    changed.resolve(diff('external edit'));
+    await changed.promise;
+    expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff('external edit') });
+    const staging = store.changeStage(file);
+    await store.poll();
+    expect(api.loadStatus).toHaveBeenCalledTimes(2);
+    write.resolve({ snapshotId: '3', entries: [] });
+    await staging;
+  });
+  it('ignores a previous opening and an earlier manual refresh', async () => {
+    const { api, store } = setup();
+    const previous = deferred<Snapshot>();
+    const superseded = deferred<Snapshot>();
+    const current = { snapshotId: 'current', entries: [entry('a', 'a.txt', 'staged')] };
+    api.loadStatus.mockReturnValueOnce(previous.promise).mockReturnValueOnce(superseded.promise).mockResolvedValueOnce(current);
+    const first = store.open();
+    store.close();
+    const second = store.open();
+    await store.refresh();
+    previous.resolve({ snapshotId: 'old', entries: [] });
+    superseded.resolve({ snapshotId: 'superseded', entries: [] });
+    await Promise.all([first, second]);
+
+    expect(store.getSnapshot().snapshot).toBe(current);
+    expect(api.loadDiff).toHaveBeenCalledExactlyOnceWith('current', 'a');
+  });
+
+  it('ignores a late diff for an earlier selection', async () => {
+    const { api, store } = setup();
+    const staged = entry('s', 'both.txt', 'staged');
+    const unstaged = entry('u', 'both.txt', 'unstaged');
+    const late = deferred<FileDiff>();
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'status', entries: [staged, unstaged] });
+    api.loadDiff.mockReturnValueOnce(late.promise).mockResolvedValueOnce(diff('unstaged patch'));
+    await store.open();
+    await store.select(unstaged);
+    late.resolve(diff('late staged patch'));
+    await late.promise;
+
+    expect(store.getSnapshot().selected).toBe(unstaged);
+    expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff('unstaged patch') });
+  });
+
+  it('matches path and group across refreshed IDs, then follows the selected file when staged', async () => {
+    const { api, store } = setup();
+    const staged = entry('s1', 'both.txt', 'staged');
+    const unstaged = entry('u1', 'both.txt', 'unstaged');
+    const newUnstaged = entry('u2', 'both.txt', 'unstaged');
+    const other = entry('o3', 'other.txt', 'staged');
+    const moved = entry('s3', 'both.txt', 'staged');
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'first', entries: [staged, unstaged] })
+      .mockResolvedValueOnce({ snapshotId: 'second', entries: [entry('s2', 'both.txt', 'staged'), newUnstaged] });
+    api.setStaged.mockResolvedValueOnce({ snapshotId: 'after-stage', entries: [other, moved] });
+    await store.open();
+    await store.select(unstaged);
+    await store.refresh();
+    expect(store.getSnapshot().selected).toBe(newUnstaged);
+    await store.changeStage(newUnstaged);
+
+    expect(api.setStaged).toHaveBeenCalledExactlyOnceWith('second', 'u2', true);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('after-stage', 's3');
+    expect(store.getSnapshot().selected).toBe(moved);
+  });
+
+  it('reloads after a failed stage action without hiding the error', async () => {
+    const { api, store } = setup();
+    const staged = entry('s1', 'keep.txt', 'staged');
+    const conflict = entry('c1', 'conflict.txt', 'unstaged', false);
+    const fresh = entry('s2', 'keep.txt', 'staged');
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'old', entries: [staged, conflict] }).mockResolvedValueOnce({ snapshotId: 'new', entries: [fresh] });
+    api.setStaged.mockRejectedValueOnce('文件状态已变更');
+    await store.open();
+    await store.changeStage(conflict);
+    expect(api.setStaged).not.toHaveBeenCalled();
+    await store.changeStage(staged);
+
+    expect(api.setStaged).toHaveBeenCalledExactlyOnceWith('old', 's1', false);
+    expect(api.loadStatus).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().selected).toBe(fresh);
+    expect(store.getSnapshot().actionError).toBe('取消暂存失败：文件状态已变更');
+  });
+
+  it('serializes a reopen behind a pending operation and refreshes the reopened panel', async () => {
+    const { api, store } = setup();
+    const unstaged = entry('u', 'a.txt', 'unstaged');
+    const staged = entry('s', 'a.txt', 'staged');
+    const action = deferred<Snapshot>();
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'old', entries: [unstaged] }).mockResolvedValueOnce({ snapshotId: 'reopened', entries: [staged] });
+    api.setStaged.mockReturnValueOnce(action.promise);
+    await store.open();
+    const pending = store.changeStage(unstaged);
+    store.close();
+    await store.open();
+    expect(api.loadStatus).toHaveBeenCalledTimes(1);
+    action.resolve({ snapshotId: 'action', entries: [] });
+    await pending;
+
+    expect(api.loadStatus).toHaveBeenCalledTimes(2);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('reopened', 's');
+    expect(store.getSnapshot().selected).toBe(staged);
+  });
+});

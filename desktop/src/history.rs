@@ -1,17 +1,17 @@
+use crate::repository::{
+    checked, display, patch_io, read_diff, run, DiffKind, FileDiff, Repository, MAX_DIFF_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
-use std::io::{self, BufRead, BufReader, Read, Write};
+#[cfg(test)]
+use std::io;
+use std::io::{BufRead, Read, Write};
 use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
-const REPOSITORY: &str = "/Users/rockeydon/Projects/ai-precisecheck/knowledge-admin";
-const GIT: &str = "/usr/bin/git";
 const PAGE_SIZE: usize = 30;
 const MAX_CURSOR_OFFSET: usize = 9_007_199_254_740_991 - PAGE_SIZE;
-const MAX_DIFF_BYTES: usize = 1024 * 1024;
-const MAX_ERROR_BYTES: u64 = 8192;
 const SUMMARY_FORMAT: &str = "--format=%H%x00%P%x00%s%x00%an%x00%cI";
 const DETAIL_FORMAT: &str = "--format=%H%x00%P%x00%s%x00%an%x00%cI%x00%ae%x00%B";
 const COMMIT_ARGS: &[&str] = &[
@@ -95,30 +95,6 @@ struct FileSummary {
     old_path: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct FileDiff {
-    kind: DiffKind,
-    text: String,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum DiffKind {
-    Text,
-    Binary,
-    Empty,
-    TooLarge,
-}
-
-impl FileDiff {
-    fn state(kind: DiffKind) -> Self {
-        Self {
-            kind,
-            text: String::new(),
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct FileChange {
     status: String,
@@ -136,47 +112,7 @@ impl From<FileChange> for FileSummary {
     }
 }
 
-pub struct Repository {
-    root: PathBuf,
-}
-
 impl Repository {
-    pub fn fixed() -> Self {
-        Self {
-            root: PathBuf::from(REPOSITORY),
-        }
-    }
-
-    fn git(&self) -> Command {
-        let mut git = Command::new(GIT);
-        // Launching from a terminal with Git-specific environment must not redirect this repository or enable tracing.
-        for (key, _) in std::env::vars_os().filter(|(key, _)| key.as_bytes().starts_with(b"GIT_")) {
-            git.env_remove(key);
-        }
-        git.current_dir(&self.root)
-            .arg("--git-dir")
-            .arg(self.root.join(".git"))
-            .args([
-                "--no-pager",
-                "--no-optional-locks",
-                "--no-replace-objects",
-                "--literal-pathspecs",
-                "-c",
-                "core.quotePath=true",
-                "-c",
-                "core.fsmonitor=false",
-            ])
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null());
-        git
-    }
-
     pub fn load_history(&self, cursor: Option<Cursor>) -> Result<History, String> {
         let (head, refs, tips, offset) = match cursor {
             Some(cursor) => {
@@ -439,11 +375,6 @@ impl Repository {
     }
 }
 
-fn run(git: &mut Command, action: &str) -> Result<Output, String> {
-    git.output()
-        .map_err(|error| format!("Could not start Git to {action}: {error}"))
-}
-
 fn run_with_input(git: &mut Command, input: &[u8], action: &str) -> Result<Output, String> {
     let mut child = git
         .stdin(Stdio::piped())
@@ -466,28 +397,6 @@ fn run_with_input(git: &mut Command, input: &[u8], action: &str) -> Result<Outpu
         }
         Ok(output)
     })
-}
-
-fn checked(output: Output, action: &str) -> Result<Vec<u8>, String> {
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(git_failure(action, output.status, &output.stderr))
-    }
-}
-
-fn git_failure(action: &str, status: ExitStatus, stderr: &[u8]) -> String {
-    let stderr = display(&stderr[..stderr.len().min(MAX_ERROR_BYTES as usize)]);
-    let stderr = stderr.trim();
-    if stderr.is_empty() {
-        format!("Git could not {action} ({status}).")
-    } else {
-        format!("Git could not {action}: {stderr}")
-    }
-}
-
-fn display(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn malformed(section: &str) -> String {
@@ -611,44 +520,11 @@ struct PatchRead {
     eof: bool,
 }
 
-fn render_patch(mut command: Command, selected: &FileChange) -> Result<Option<FileDiff>, String> {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Could not start Git to load file diff: {error}"))?;
-    let mut stdout = BufReader::new(child.stdout.take().expect("piped Git stdout"));
-    let mut stderr = child.stderr.take().expect("piped Git stderr");
-    std::thread::scope(|scope| {
-        let stderr_reader = scope.spawn(move || {
-            let mut retained = Vec::new();
-            stderr
-                .by_ref()
-                .take(MAX_ERROR_BYTES)
-                .read_to_end(&mut retained)?;
-            io::copy(&mut stderr, &mut io::sink())?;
-            Ok::<_, io::Error>(retained)
-        });
-        let result = read_patch(&mut stdout, selected);
-        let process_error = |error| format!("Could not wait for Git file diff: {error}");
-        let killed = !matches!(&result, Ok(read) if read.eof)
-            && child.try_wait().map_err(process_error)?.is_none()
-            && child.kill().is_ok();
-        drop(stdout);
-        let status = child.wait().map_err(process_error)?;
-        let stderr = stderr_reader
-            .join()
-            .map_err(|_| "Could not read Git diagnostics.".to_string())?
-            .map_err(patch_io)?;
-        if !status.success() && !killed {
-            return Err(git_failure("load file diff", status, &stderr));
-        }
-        result.map(|read| read.result)
+fn render_patch(command: Command, selected: &FileChange) -> Result<Option<FileDiff>, String> {
+    read_diff(command, |stdout| {
+        let patch = read_patch(stdout, selected)?;
+        Ok((patch.result, patch.eof))
     })
-}
-
-fn patch_io(error: io::Error) -> String {
-    format!("Could not read Git file diff: {error}")
 }
 
 fn read_nul(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, String> {

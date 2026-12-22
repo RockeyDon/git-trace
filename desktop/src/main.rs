@@ -1,6 +1,11 @@
-mod git;
+mod file_status;
+mod history;
+mod repository;
 
-use git::{CommitDetail, Cursor, FileDiff, History, Repository};
+use file_status::{FileStatus, FileStatusState};
+use history::{CommitDetail, Cursor, History};
+use repository::{FileDiff, Repository};
+use tauri::Manager;
 
 #[tauri::command]
 async fn load_history(cursor: Option<Cursor>) -> Result<History, String> {
@@ -17,6 +22,38 @@ async fn load_file_diff(oid: String, file_index: usize) -> Result<FileDiff, Stri
     run_git(move |repository| repository.load_file_diff(&oid, file_index)).await
 }
 
+#[tauri::command]
+async fn load_file_status(app: tauri::AppHandle) -> Result<FileStatus, String> {
+    run_git(move |repository| app.state::<FileStatusState>().load(&repository)).await
+}
+
+#[tauri::command]
+async fn load_worktree_diff(
+    app: tauri::AppHandle,
+    snapshot_id: String,
+    entry_id: String,
+) -> Result<FileDiff, String> {
+    run_git(move |repository| {
+        app.state::<FileStatusState>()
+            .diff(&repository, &snapshot_id, &entry_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_file_staged(
+    app: tauri::AppHandle,
+    snapshot_id: String,
+    entry_id: String,
+    staged: bool,
+) -> Result<FileStatus, String> {
+    run_git(move |repository| {
+        app.state::<FileStatusState>()
+            .set_staged(&repository, &snapshot_id, &entry_id, staged)
+    })
+    .await
+}
+
 async fn run_git<T: Send + 'static>(
     task: impl FnOnce(Repository) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -27,10 +64,14 @@ async fn run_git<T: Send + 'static>(
 
 fn main() {
     tauri::Builder::default()
+        .manage(FileStatusState::default())
         .invoke_handler(tauri::generate_handler![
             load_history,
             load_commit,
-            load_file_diff
+            load_file_diff,
+            load_file_status,
+            load_worktree_diff,
+            set_file_staged
         ])
         .run(tauri::generate_context!())
         .expect("could not run GitTrace");

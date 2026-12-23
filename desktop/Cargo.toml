@@ -12,3 +12,6 @@ serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
 portable-pty = "0.9"
 nix = { version = "0.29", features = ["signal", "process", "user"] }
+
+[dev-dependencies]
+serde_json = "1"

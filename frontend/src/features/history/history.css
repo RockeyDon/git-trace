@@ -1,6 +1,18 @@
 .workspace-main { display: grid; grid-template-rows: var(--history-height) 6px minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; }
 .history-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .history-panel > .panel-message { min-height: 0; flex: 1 1 auto; }
+.history-panel > .panel-heading { height: auto; min-height: var(--primary-header-height); flex-wrap: wrap; row-gap: 4px; padding-block: 4px; }
+.history-toolbar { display: flex; align-items: center; gap: 5px; margin-inline-start: auto; white-space: nowrap; }
+.history-scope { display: flex; gap: 1px; padding: 1px; border: 1px solid var(--line); border-radius: 5px; }
+.history-toolbar .operation-check { align-items: center; margin-left: 5px; }
+.history-toolbar .operation-check input { margin-top: 0; }
+.history-toolbar button:not(.icon-button), .history-locate-notice button {
+  padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; cursor: pointer;
+}
+.history-toolbar button:not(.icon-button):hover, .history-locate-notice button:hover { background: var(--hover); }
+.history-toolbar button[aria-pressed='true'] { border-color: var(--line); background: var(--selected); color: var(--selected-text); }
+.history-locate-notice { display: flex; align-items: center; gap: 6px; padding-inline: 8px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.history-locate-notice button { flex: none; color: var(--blue); }
 .history-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overflow-anchor: none; }
 .history-scroll:focus { outline: none; }
 .commit-grid { min-width: var(--grid-width); }
@@ -40,6 +52,8 @@
 .ref-badge { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 2px; min-width: 0; max-width: 130px; }
 .ref-badge { padding: 1px 4px; border-radius: 4px; background: var(--ref-neutral-bg); color: var(--ref-neutral-fg); }
 .ref-badge { font-size: var(--font-size-compact); font-weight: var(--font-weight-semibold); line-height: 15px; }
+button.ref-badge { border: 0; cursor: pointer; }
+button.ref-badge:hover, button.ref-badge[aria-expanded='true'] { box-shadow: inset 0 0 0 1px currentColor; }
 .ref-badge .icon { width: 12px; height: 12px; }
 .ref-head { flex-shrink: 0; color: var(--color-on-accent); background: var(--head-bg); padding-inline: 5px; }
 .ref-branch { color: var(--ref-branch-fg); background: var(--ref-branch-bg); }

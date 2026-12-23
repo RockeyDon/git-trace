@@ -7,8 +7,8 @@
 
 ### 提交拓扑图
 - **入口**: `src/features/history/graph.ts` 的 `createGraphBuilder`
-- **描述**: 增量绘制分叉和合并，用边界检查点恢复回读历史的轨道。
-- **更新**: 2026-12-21
+- **描述**: 主线最左、合入线靠内，断头线按列表距离排序；复用列及同父轨道，检查点恢复连线。
+- **更新**: 2026-12-23
 
 ### 历史布局控件
 - **入口**: `src/shared/resize-handle.tsx` 与 `src/features/history/ref-overflow.tsx`
@@ -25,6 +25,16 @@
 - **描述**: 控制侧栏、文件状态、历史和命令的显示，相邻面板可拖拽并适配窄窗口。
 - **更新**: 2026-12-22
 
+### 仓库操作入口
+- **入口**: `src/features/repository-operations/provider.tsx`、`menu.ts`、各类操作表单
+- **描述**: 行上下文菜单和确认弹窗复用执行通道，操作完成或外部变化后广播仓库刷新。
+- **更新**: 2026-12-23
+
+### 终端拖放
+- **入口**: `src/shared/terminal-drag.ts` 与 `src/features/commands/command-panel.tsx`
+- **描述**: Tauri 关闭原生拖放拦截，终端捕获网页拖放并转义粘贴，不发送回车。
+- **更新**: 2026-12-23
+
 ### 命令面板
 - **入口**: `src/features/commands/command-panel.tsx`、`terminal-session.ts`
 - **描述**: 挂载 xterm，管理 Shell 切换、会话代次、输出消费确认和终端尺寸。
@@ -32,13 +42,13 @@
 
 ### 文件状态面板
 - **入口**: `src/features/file-status/file-status-panel.tsx` 的 `FileStatusPanel`、`file-status-store.ts` 的 `createFileStatusStore`
-- **描述**: 展示工作区和暂存差异，支持逐文件操作、拖拽分隔及窗口聚焦时每两秒自动刷新。
-- **更新**: 2026-12-22
+- **描述**: 分组呈现暂存状态，以形状与颜色标识变更，支持逐文件操作、拖拽分隔及聚焦时自动刷新。
+- **更新**: 2026-12-23
 
 ### 视觉规则
-- **入口**: `src/styles/colors.css`、`src/styles/typography.css`、`src/shared/panel-header.tsx`
-- **描述**: 集中管理语义颜色和文字层级，统一面板标题和控件。
-- **更新**: 2026-12-22
+- **入口**: `src/styles/colors.css`、`src/styles/typography.css`、`src/shared/panel-header.tsx`、`src/shared/icon-button.tsx`
+- **描述**: 集中管理语义颜色和文字层级，统一面板控件，图标提示按窗口边界定位。
+- **更新**: 2026-12-23
 
 ### 仓库树形导航
 - **入口**: `src/features/repository-sidebar/` 的 `RepositorySidebar`、`createSidebarStore`

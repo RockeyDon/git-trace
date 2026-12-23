@@ -5,6 +5,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Icon } from '../../shared/icons';
 import { PanelHeader } from '../../shared/panel-header';
+import { hasTerminalDrag, readTerminalDrag, quoteTerminalText } from '../../shared/terminal-drag';
 import { ShellPicker } from './shell-picker';
 import { createTerminalSession, errorMessage, type Shell, type ShellList, type TerminalEvent, type TerminalState } from './terminal-session';
 import './command-panel.css';
@@ -154,7 +155,21 @@ export function CommandPanel({ open }: { open: boolean }) {
     <PanelHeader id={headingId} label="命令" icon="terminal" primary>
       <ShellPicker visible={open} selected={selected} scanning={scanning} shells={shells} error={scanError} onScan={scan} onSelect={start} />
     </PanelHeader>
-    <div className="command-terminal">
+    <div className="command-terminal" onDragOverCapture={event => {
+      if (!open || !hasTerminalDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'copy';
+    }} onDropCapture={event => {
+      if (!open || !hasTerminalDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const text = readTerminalDrag(event.dataTransfer);
+      if (text !== null && runtime.current && selection.current && state.kind === 'running') {
+        runtime.current.terminal.paste(quoteTerminalText(text, selection.current.name));
+        runtime.current.terminal.focus();
+      }
+    }}>
       <div className="command-terminal-host" ref={host} />
     </div>
     {notice && <div className="command-status" data-error={!!error}>

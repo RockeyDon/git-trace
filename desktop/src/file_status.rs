@@ -37,6 +37,7 @@ enum Group {
 
 #[derive(Default)]
 pub struct FileStatusState(Mutex<StatusState>);
+pub(crate) type ResolvedFile = (Vec<u8>, Option<Vec<u8>>, String, u8);
 
 #[derive(Default)]
 struct StatusState {
@@ -59,6 +60,56 @@ struct Snapshot {
 }
 
 impl FileStatusState {
+    pub(crate) fn resolve_operation(
+        &self,
+        repository: &Repository,
+        snapshot_id: &str,
+        entry_id: &str,
+    ) -> Result<ResolvedFile, String> {
+        let state = self.lock()?;
+        let (snapshot, item) = state.resolve(snapshot_id, entry_id)?;
+        snapshot.verify(repository)?;
+        if !item.actionable || item.status == b'U' {
+            return Err("该文件当前不支持此操作。".into());
+        }
+        Ok((
+            item.path.clone(),
+            item.old_path.clone(),
+            if item.group == Group::Staged {
+                "staged"
+            } else {
+                "unstaged"
+            }
+            .into(),
+            item.status,
+        ))
+    }
+
+    pub(crate) fn open_file(
+        &self,
+        repository: &Repository,
+        snapshot_id: &str,
+        entry_id: &str,
+    ) -> Result<(), String> {
+        let state = self.lock()?;
+        let (snapshot, item) = state.resolve(snapshot_id, entry_id)?;
+        snapshot.verify(repository)?;
+        let path = local_path(&item.path)?;
+        check_worktree_path(repository, path, false)?;
+        let absolute = repository.root.join(path);
+        if !absolute.try_exists().map_err(|error| error.to_string())? {
+            return Err("文件不存在，无法打开。".into());
+        }
+        checked(
+            run(
+                std::process::Command::new("/usr/bin/open").arg(&absolute),
+                "open file",
+            )?,
+            "open file",
+        )?;
+        Ok(())
+    }
+
     pub fn load(&self, repository: &Repository) -> Result<FileStatus, String> {
         self.lock()?.refresh(repository)
     }
@@ -192,7 +243,13 @@ impl FileStatusState {
 impl StatusState {
     fn refresh(&mut self, repository: &Repository) -> Result<FileStatus, String> {
         let snapshot = Snapshot::read(repository)?;
-        self.generation += 1;
+        if !self
+            .snapshot
+            .as_ref()
+            .is_some_and(|previous| previous.porcelain == snapshot.porcelain)
+        {
+            self.generation += 1;
+        }
         let result = FileStatus {
             snapshot_id: self.generation.to_string(),
             entries: snapshot
@@ -342,7 +399,7 @@ fn parse_status(bytes: &[u8]) -> Result<(Option<String>, Vec<Item>), String> {
                     old_path: None,
                     group: Group::Unstaged,
                     status: b'U',
-                    actionable: false,
+                    actionable: true,
                 });
                 continue;
             }

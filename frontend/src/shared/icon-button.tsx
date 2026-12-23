@@ -1,11 +1,43 @@
-import type { ButtonHTMLAttributes } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './icons';
 
 type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label'> & { icon: IconName; label: string; tooltip?: string };
 
 export function IconButton({ icon, label, tooltip = label, className, ...props }: Props) {
-  return <button {...props} type={props.type ?? 'button'} className={`icon-button${className ? ` ${className}` : ''}`} aria-label={label} title={tooltip}>
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [position, setPosition] = useState<CSSProperties>();
+  const visible = hovered || focused;
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const place = () => {
+      const anchor = button.current!.getBoundingClientRect();
+      const bounds = tip.current!.getBoundingClientRect();
+      const top = anchor.top >= bounds.height + 10 ? anchor.top - bounds.height - 6 : anchor.bottom + 6;
+      setPosition({ left: Math.max(4, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 4)),
+        top: Math.max(4, Math.min(top, window.innerHeight - bounds.height - 4)) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [visible, tooltip]);
+
+  return <><button {...props} ref={button} type={props.type ?? 'button'} className={`icon-button${className ? ` ${className}` : ''}`}
+    aria-label={label} aria-describedby={visible ? [props['aria-describedby'], id].filter(Boolean).join(' ') : props['aria-describedby']}
+    onMouseEnter={event => { setHovered(true); props.onMouseEnter?.(event); }}
+    onMouseLeave={event => { setHovered(false); props.onMouseLeave?.(event); }}
+    onFocus={event => { setFocused(event.currentTarget.matches(':focus-visible')); props.onFocus?.(event); }}
+    onBlur={event => { setFocused(false); props.onBlur?.(event); }}>
     <Icon name={icon} />
-    <span className="icon-button-tip" aria-hidden="true">{tooltip}</span>
-  </button>;
+  </button>{visible && createPortal(<span ref={tip} id={id} role="tooltip" className="icon-button-tip"
+    style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>{tooltip}</span>, document.body)}</>;
 }

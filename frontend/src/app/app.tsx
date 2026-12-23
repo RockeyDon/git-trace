@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import type { CSSProperties, ReactNode } from 'react';
 import { HistoryWorkspace, useHistoryWorkspace } from '../features/history';
 import { FileStatusPanel } from '../features/file-status/file-status-panel';
@@ -7,10 +8,19 @@ import { IconButton } from '../shared/icon-button';
 import { useElementSize } from '../shared/element-size';
 import { ResizeHandle } from '../shared/resize-handle';
 import { RepositorySidebar } from '../features/repository-sidebar';
+import { RepositoryOperationsProvider, RepositoryOperationBanner, type Target } from '../features/repository-operations';
+import { repositoryChanged } from '../shared/repository-events';
 import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
 
 export function App() {
+  const openFile = (target: Target) => invoke<void>('open_worktree_file', { snapshotId: target.snapshotId, entryId: target.entryId });
+  return <RepositoryOperationsProvider repository="knowledge-admin" onRefresh={repositoryChanged} onOpenFile={openFile}>
+    <Workspace />
+  </RepositoryOperationsProvider>;
+}
+
+function Workspace() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(208);
   const [shell, shellSize] = useElementSize();
@@ -35,7 +45,7 @@ export function App() {
   return <div ref={shell} className="dock-shell" data-sidebar-open={sidebarOpen}
     style={{ '--sidebar-width': `${actualSidebarWidth}px` } as CSSProperties}>
     <div id="repository-sidebar" className="sidebar-slot" hidden={!sidebarOpen}>
-      <RepositorySidebar open={sidebarOpen} />
+      <RepositorySidebar open={sidebarOpen} historyOpen={historyOpen} />
     </div>
     {sidebarOpen && <ResizeHandle axis="x" label="调整侧栏宽度" className="sidebar-divider" min={164} max={sidebarMax}
       value={actualSidebarWidth} onChange={setSidebarWidth} />}
@@ -62,6 +72,7 @@ export function App() {
     </div>
     </div>
     <footer className="dock-bar" aria-label="面板工具栏">
+      <RepositoryOperationBanner />
       <div className="dock-buttons">
         <IconButton icon="sidebar" label="侧栏" aria-expanded={sidebarOpen} aria-controls="repository-sidebar" onClick={() => setSidebarOpen(value => !value)} />
         <IconButton icon="file" label="文件状态" aria-expanded={statusOpen} aria-controls="dock-file-status" onClick={() => setStatusOpen(value => !value)} />

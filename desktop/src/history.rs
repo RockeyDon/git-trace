@@ -1,11 +1,11 @@
 use crate::repository::{
-    checked, display, patch_io, read_diff, run, DiffKind, FileDiff, Repository, MAX_DIFF_BYTES,
+    checked, display, git_failure, patch_io, read_diff, run, DiffKind, FileDiff, Repository,
+    MAX_DIFF_BYTES, MAX_ERROR_BYTES,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-#[cfg(test)]
-use std::io;
-use std::io::{BufRead, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Output, Stdio};
@@ -39,6 +39,34 @@ pub struct History {
 pub struct Cursor {
     offset: usize,
     tips: Vec<String>,
+    #[serde(default, rename = "graphTips", skip_serializing)]
+    graph_tips: Vec<String>,
+    #[serde(default, rename = "graphLayout")]
+    graph_layout: Option<GraphLayout>,
+    #[serde(default)]
+    filter: HistoryFilter,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GraphLayout {
+    head: Option<String>,
+    routes: Vec<GraphRoute>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GraphRoute {
+    id: String,
+    kind: GraphRouteKind,
+    distance: usize,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+enum GraphRouteKind {
+    Merged,
+    Unmerged,
 }
 
 impl Cursor {
@@ -47,11 +75,55 @@ impl Cursor {
             || !self.offset.is_multiple_of(PAGE_SIZE)
             || (self.tips.is_empty() && self.offset != 0)
             || self.tips.iter().any(|tip| !is_oid(tip.as_bytes()))
+            || self.graph_tips.iter().any(|tip| !is_oid(tip.as_bytes()))
+        {
+            return Err("Invalid history cursor.".to_string());
+        }
+        let layout = self.graph_layout.as_ref().ok_or_else(|| {
+            "HISTORY_SNAPSHOT_EXPIRED: History snapshot expired. Reload history.".to_string()
+        })?;
+        if layout
+            .head
+            .as_ref()
+            .is_some_and(|head| !is_oid(head.as_bytes()))
+            || layout
+                .routes
+                .iter()
+                .any(|route| !is_oid(route.id.as_bytes()))
         {
             return Err("Invalid history cursor.".to_string());
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryFilter {
+    scope: HistoryScope,
+    show_remotes: bool,
+}
+
+impl Default for HistoryFilter {
+    fn default() -> Self {
+        Self {
+            scope: HistoryScope::All,
+            show_remotes: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum HistoryScope {
+    All,
+    Current,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryLocation {
+    index: usize,
+    cursor: Cursor,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +148,8 @@ struct CommitSummary {
     subject: String,
     author: String,
     date: String,
+    #[serde(rename = "graphRoute")]
+    graph_route: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -113,23 +187,50 @@ impl From<FileChange> for FileSummary {
 }
 
 impl Repository {
-    pub fn load_history(&self, cursor: Option<Cursor>) -> Result<History, String> {
-        let (head, refs, tips, offset) = match cursor {
+    pub fn load_history(
+        &self,
+        cursor: Option<Cursor>,
+        filter: Option<HistoryFilter>,
+    ) -> Result<History, String> {
+        let (head, refs, cursor) = match cursor {
             Some(cursor) => {
                 cursor.validate()?;
-                (None, Vec::new(), cursor.tips, cursor.offset)
+                if filter.is_some_and(|filter| filter != cursor.filter) {
+                    return Err("History cursor does not match the requested filter.".to_string());
+                }
+                (None, Vec::new(), cursor)
             }
             None => {
-                let (head, refs) = self.history_metadata()?;
-                let mut candidates: Vec<_> =
-                    refs.iter().map(|git_ref| git_ref.oid.clone()).collect();
-                candidates.extend(head.iter().cloned());
-                let tips = self.commit_tips(&candidates)?;
-                (head, refs, tips, 0)
+                let filter = filter.unwrap_or_default();
+                let (head, refs) = self.history_metadata(filter.show_remotes)?;
+                let tips = match filter.scope {
+                    HistoryScope::Current => head.iter().cloned().collect(),
+                    HistoryScope::All => {
+                        let candidates: Vec<_> = refs
+                            .iter()
+                            .map(|git_ref| git_ref.oid.clone())
+                            .chain(head.iter().cloned())
+                            .collect();
+                        self.commit_tips(&candidates)?
+                    }
+                };
+                let graph_layout = Some(self.graph_layout(head.as_deref(), &tips)?);
+                (
+                    head,
+                    refs,
+                    Cursor {
+                        offset: 0,
+                        tips,
+                        graph_tips: Vec::new(),
+                        graph_layout,
+                        filter,
+                    },
+                )
             }
         };
 
-        let commits = if tips.is_empty() {
+        let offset = cursor.offset;
+        let mut commits = if cursor.tips.is_empty() {
             Vec::new()
         } else {
             let mut log = self.git();
@@ -140,7 +241,7 @@ impl Repository {
                 .args(["--topo-order", SUMMARY_FORMAT, "--stdin"])
                 .arg(format!("--skip={offset}"))
                 .arg(format!("--max-count={}", PAGE_SIZE + 1));
-            let input = tips.join("\n") + "\n";
+            let input = cursor.tips.join("\n") + "\n";
             let history = checked(
                 run_with_input(&mut log, input.as_bytes(), "load commit history")?,
                 "load commit history",
@@ -154,17 +255,17 @@ impl Repository {
                 .map(|row| parse_summary(row))
                 .collect::<Result<Vec<_>, _>>()?
         };
-        let cursor = Cursor { offset, tips };
-        let mut commits = commits;
         let next_cursor = if commits.len() > PAGE_SIZE {
             commits.truncate(PAGE_SIZE);
             Some(Cursor {
                 offset: offset + PAGE_SIZE,
-                tips: cursor.tips.clone(),
+                ..cursor.clone()
             })
         } else {
             None
         };
+        let graph_layout = cursor.graph_layout.as_ref().expect("validated layout");
+        self.assign_graph_routes(&mut commits, graph_layout)?;
         Ok(History {
             repository: self.root.to_string_lossy().into_owned(),
             head,
@@ -175,7 +276,32 @@ impl Repository {
         })
     }
 
-    fn history_metadata(&self) -> Result<(Option<String>, Vec<GitRef>), String> {
+    pub fn locate_history(
+        &self,
+        oid: &str,
+        cursor: Cursor,
+    ) -> Result<Option<HistoryLocation>, String> {
+        cursor.validate()?;
+        if !is_oid(oid.as_bytes()) {
+            return Err("Invalid commit ID: expected a full hexadecimal object ID.".to_string());
+        }
+        if cursor.tips.is_empty() {
+            return Ok(None);
+        }
+        let index = find_history_index(self.git(), &cursor.tips, oid)?;
+        Ok(index.map(|index| HistoryLocation {
+            index,
+            cursor: Cursor {
+                offset: index / PAGE_SIZE * PAGE_SIZE,
+                ..cursor
+            },
+        }))
+    }
+
+    fn history_metadata(
+        &self,
+        show_remotes: bool,
+    ) -> Result<(Option<String>, Vec<GitRef>), String> {
         let mut head_command = self.git();
         head_command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
         let output = run(&mut head_command, "inspect repository HEAD")?;
@@ -191,23 +317,145 @@ impl Repository {
             )?)
         };
 
-        let refs = checked(
-            run(
-                self.git().args([
-                    "for-each-ref",
-                    "--format=%(refname)%00%(objectname)%00%(*objectname)",
-                    "refs/heads/",
-                    "refs/remotes/",
-                    "refs/tags/",
-                ]),
-                "list refs",
-            )?,
-            "list refs",
-        )?;
-        Ok((head, parse_refs(&refs)?))
+        let mut refs_command = self.git();
+        refs_command.args([
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(*objecttype)",
+            "refs/heads/",
+            "refs/tags/",
+        ]);
+        if show_remotes {
+            refs_command.arg("refs/remotes/");
+        }
+        let refs = checked(run(&mut refs_command, "list refs")?, "list refs")?;
+        let (mut refs, nested) = parse_refs(&refs)?;
+        let candidates: Vec<_> = nested
+            .iter()
+            .map(|&index| refs[index].oid.clone())
+            .collect();
+        for (index, (oid, _)) in nested.into_iter().zip(self.peeled_objects(&candidates)?) {
+            refs[index].oid = oid;
+        }
+        Ok((head, refs))
     }
 
     fn commit_tips(&self, candidates: &[String]) -> Result<Vec<String>, String> {
+        let mut tips: Vec<_> = self
+            .peeled_objects(candidates)?
+            .into_iter()
+            .filter_map(|(oid, commit)| commit.then_some(oid))
+            .collect();
+        // A canonical ordering also makes tie-breaking stable when multiple refs share tips.
+        tips.sort_unstable();
+        tips.dedup();
+        Ok(tips)
+    }
+
+    fn graph_layout(&self, head: Option<&str>, tips: &[String]) -> Result<GraphLayout, String> {
+        let mut side_tips: HashSet<_> = tips.iter().cloned().collect();
+        if let Some(head) = head {
+            visit_first_parent(self.git(), head, |oid| {
+                side_tips.remove(oid);
+                side_tips.is_empty()
+            })?;
+        }
+        let mut indices: HashMap<String, usize> =
+            side_tips.iter().map(|tip| (tip.clone(), 0)).collect();
+        if let Some(head) = head {
+            indices.insert(head.to_string(), 0);
+        }
+        if indices.is_empty() {
+            return Ok(GraphLayout {
+                head: None,
+                routes: Vec::new(),
+            });
+        }
+        let mut remaining = indices.len();
+        visit_history(self.git(), tips, |index, oid| {
+            if let Some(position) = indices.get_mut(oid) {
+                *position = index;
+                remaining -= 1;
+            }
+            remaining == 0
+        })?;
+        if remaining != 0 {
+            return Err("History snapshot is missing a graph route.".to_string());
+        }
+        let head_index = head.map_or(0, |head| indices[head]);
+        let mut routes = Vec::new();
+        for tip in side_tips {
+            let kind = if let Some(head) = head {
+                let output = run(
+                    self.git().args(["merge-base", "--is-ancestor", &tip, head]),
+                    "classify branch route",
+                )?;
+                match output.status.code() {
+                    Some(0) => GraphRouteKind::Merged,
+                    Some(1) => GraphRouteKind::Unmerged,
+                    _ => {
+                        checked(output, "classify branch route")?;
+                        unreachable!()
+                    }
+                }
+            } else {
+                GraphRouteKind::Unmerged
+            };
+            routes.push(GraphRoute {
+                distance: indices[&tip].abs_diff(head_index),
+                id: tip,
+                kind,
+            });
+        }
+        routes.sort_unstable_by(|left, right| {
+            (left.kind, left.distance, &left.id).cmp(&(right.kind, right.distance, &right.id))
+        });
+        Ok(GraphLayout {
+            head: head.map(str::to_string),
+            routes,
+        })
+    }
+
+    fn assign_graph_routes(
+        &self,
+        commits: &mut [CommitSummary],
+        layout: &GraphLayout,
+    ) -> Result<(), String> {
+        let mut routes: HashMap<String, Option<String>> = commits
+            .iter()
+            .map(|commit| (commit.oid.clone(), None))
+            .collect();
+        let mut remaining = routes.len();
+        let sources = layout
+            .head
+            .iter()
+            .map(|head| (head.as_str(), "head"))
+            .chain(
+                layout
+                    .routes
+                    .iter()
+                    .map(|route| (route.id.as_str(), route.id.as_str())),
+            );
+        for (tip, route) in sources {
+            if remaining == 0 {
+                break;
+            }
+            visit_first_parent(self.git(), tip, |oid| {
+                if let Some(slot) = routes.get_mut(oid) {
+                    if slot.is_none() {
+                        *slot = Some(route.to_string());
+                        remaining -= 1;
+                    }
+                }
+                remaining == 0
+            })?;
+        }
+        for commit in commits {
+            commit.graph_route = routes.remove(&commit.oid).flatten();
+        }
+        Ok(())
+    }
+
+    fn peeled_objects(&self, candidates: &[String]) -> Result<Vec<(String, bool)>, String> {
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
@@ -230,23 +478,20 @@ impl Repository {
         if rows.len() != candidates.len() {
             return Err(malformed("history tips"));
         }
-        let mut tips = Vec::new();
-        for row in rows {
-            let fields: Vec<_> = row.split(|&byte| byte == b' ').collect();
-            let [oid, kind] = fields.as_slice() else {
-                return Err(malformed("history tip"));
-            };
-            let oid = parse_oid(oid)?;
-            match *kind {
-                b"commit" => tips.push(oid),
-                b"tree" | b"blob" => {}
-                _ => return Err(malformed("history tip")),
-            }
-        }
-        // A canonical ordering also makes tie-breaking stable when multiple refs share tips.
-        tips.sort_unstable();
-        tips.dedup();
-        Ok(tips)
+        rows.into_iter()
+            .map(|row| {
+                let fields: Vec<_> = row.split(|&byte| byte == b' ').collect();
+                let [oid, kind] = fields.as_slice() else {
+                    return Err(malformed("history tip"));
+                };
+                let oid = parse_oid(oid)?;
+                match *kind {
+                    b"commit" => Ok((oid, true)),
+                    b"tree" | b"blob" => Ok((oid, false)),
+                    _ => Err(malformed("history tip")),
+                }
+            })
+            .collect()
     }
 
     fn commit(&self, oid: &str) -> Result<CommitDetail, String> {
@@ -375,6 +620,159 @@ impl Repository {
     }
 }
 
+fn visit_first_parent(
+    mut git: Command,
+    tip: &str,
+    mut visit: impl FnMut(&str) -> bool,
+) -> Result<(), String> {
+    let action = "read branch graph";
+    let mut child = git
+        .args(["rev-list", "--first-parent", tip, "--"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start Git to {action}: {error}"))?;
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped Git stdout"));
+    let mut stderr = child.stderr.take().expect("piped Git stderr");
+    std::thread::scope(|scope| {
+        let diagnostics = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            stderr
+                .by_ref()
+                .take(MAX_ERROR_BYTES)
+                .read_to_end(&mut bytes)?;
+            io::copy(&mut stderr, &mut io::sink())?;
+            Ok::<_, io::Error>(bytes)
+        });
+        let result = (|| {
+            let mut line = Vec::with_capacity(65);
+            loop {
+                line.clear();
+                if stdout
+                    .by_ref()
+                    .take(66)
+                    .read_until(b'\n', &mut line)
+                    .map_err(|error| format!("Could not read Git branch graph: {error}"))?
+                    == 0
+                {
+                    return Ok(false);
+                }
+                let oid = parse_oid(
+                    line.strip_suffix(b"\n")
+                        .ok_or_else(|| malformed("branch graph"))?,
+                )?;
+                if visit(&oid) {
+                    return Ok(true);
+                }
+            }
+        })();
+        let process_error = |error| format!("Could not wait for Git to {action}: {error}");
+        let killed = !matches!(result, Ok(false))
+            && child.try_wait().map_err(process_error)?.is_none()
+            && child.kill().is_ok();
+        drop(stdout);
+        let status = child.wait().map_err(process_error)?;
+        let stderr = diagnostics
+            .join()
+            .map_err(|_| "Could not read Git diagnostics.".to_string())?
+            .map_err(|error| format!("Could not read Git diagnostics: {error}"))?;
+        if !status.success() && !killed {
+            return Err(git_failure(action, status, &stderr));
+        }
+        result.map(|_| ())
+    })
+}
+
+fn visit_history(
+    mut git: Command,
+    tips: &[String],
+    mut visit: impl FnMut(usize, &str) -> bool,
+) -> Result<(), String> {
+    let action = "rank history routes";
+    let mut child = git
+        .args(["rev-list", "--topo-order", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start Git to {action}: {error}"))?;
+    let mut stdin = child.stdin.take().expect("piped Git stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped Git stdout"));
+    let mut stderr = child.stderr.take().expect("piped Git stderr");
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || -> io::Result<()> {
+            for tip in tips {
+                writeln!(stdin, "{tip}")?;
+            }
+            Ok(())
+        });
+        let diagnostics = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            stderr
+                .by_ref()
+                .take(MAX_ERROR_BYTES)
+                .read_to_end(&mut bytes)?;
+            io::copy(&mut stderr, &mut io::sink())?;
+            Ok::<_, io::Error>(bytes)
+        });
+        let result = (|| {
+            let mut line = Vec::with_capacity(65);
+            for index in 0..=MAX_CURSOR_OFFSET {
+                line.clear();
+                if stdout
+                    .by_ref()
+                    .take(66)
+                    .read_until(b'\n', &mut line)
+                    .map_err(|error| format!("Could not read Git history: {error}"))?
+                    == 0
+                {
+                    return Ok(false);
+                }
+                let oid = parse_oid(
+                    line.strip_suffix(b"\n")
+                        .ok_or_else(|| malformed("history route"))?,
+                )?;
+                if visit(index, &oid) {
+                    return Ok(true);
+                }
+            }
+            Err("History exceeds the maximum supported offset.".to_string())
+        })();
+        let process_error = |error| format!("Could not wait for Git to {action}: {error}");
+        let killed = !matches!(result, Ok(false))
+            && child.try_wait().map_err(process_error)?.is_none()
+            && child.kill().is_ok();
+        drop(stdout);
+        let status = child.wait().map_err(process_error)?;
+        let stderr = diagnostics
+            .join()
+            .map_err(|_| "Could not read Git diagnostics.".to_string())?
+            .map_err(|error| format!("Could not read Git diagnostics: {error}"))?;
+        let written = writer
+            .join()
+            .map_err(|_| format!("Could not write Git input to {action}."))?;
+        if status.success() {
+            written.map_err(|error| format!("Could not write Git input to {action}: {error}"))?;
+        } else if !killed {
+            return Err(git_failure(action, status, &stderr));
+        }
+        result.map(|_| ())
+    })
+}
+
+fn find_history_index(git: Command, tips: &[String], oid: &str) -> Result<Option<usize>, String> {
+    let mut found = None;
+    visit_history(git, tips, |index, candidate| {
+        if candidate.eq_ignore_ascii_case(oid) {
+            found = Some(index);
+            true
+        } else {
+            false
+        }
+    })?;
+    Ok(found)
+}
+
 fn run_with_input(git: &mut Command, input: &[u8], action: &str) -> Result<Output, String> {
     let mut child = git
         .stdin(Stdio::piped())
@@ -443,15 +841,18 @@ fn parse_summary(fields: &[&[u8]]) -> Result<CommitSummary, String> {
         subject: display(fields[2]),
         author: display(fields[3]),
         date: display(fields[4]),
+        graph_route: None,
     })
 }
 
-fn parse_refs(bytes: &[u8]) -> Result<Vec<GitRef>, String> {
-    records(bytes, b'\n', "refs")?
+fn parse_refs(bytes: &[u8]) -> Result<(Vec<GitRef>, Vec<usize>), String> {
+    let mut nested = Vec::new();
+    let refs = records(bytes, b'\n', "refs")?
         .into_iter()
-        .map(|line| {
+        .enumerate()
+        .map(|(index, line)| {
             let fields: Vec<_> = line.split(|&byte| byte == 0).collect();
-            let [name, raw_oid, peeled_oid] = fields.as_slice() else {
+            let [name, raw_oid, peeled_oid, peeled_kind] = fields.as_slice() else {
                 return Err(malformed("ref"));
             };
             let kind = if name.starts_with(b"refs/heads/") && name.len() > b"refs/heads/".len() {
@@ -464,6 +865,9 @@ fn parse_refs(bytes: &[u8]) -> Result<Vec<GitRef>, String> {
                 return Err(malformed("ref name"));
             };
             let raw_oid = parse_oid(raw_oid)?;
+            if *peeled_kind == b"tag" {
+                nested.push(index);
+            }
             let oid = if peeled_oid.is_empty() {
                 raw_oid
             } else {
@@ -475,7 +879,8 @@ fn parse_refs(bytes: &[u8]) -> Result<Vec<GitRef>, String> {
                 kind,
             })
         })
-        .collect()
+        .collect::<Result<_, String>>()?;
+    Ok((refs, nested))
 }
 
 fn parse_status(bytes: &[u8]) -> Result<String, String> {

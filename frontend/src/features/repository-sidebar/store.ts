@@ -91,6 +91,10 @@ export function createSidebarStore(api: SidebarApi = defaultApi, timeoutMs = 500
       if (expanded) void load(kind);
     },
     retry: load,
+    refreshExpanded() {
+      if (!open) return;
+      for (const kind of Object.keys(state.sections) as Section[]) if (state.sections[kind].expanded) void load(kind);
+    },
     dispose() {
       open = false;
       for (const kind of Object.keys(generations) as (keyof typeof generations)[]) ++generations[kind];

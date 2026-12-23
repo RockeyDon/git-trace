@@ -1,18 +1,53 @@
 mod commands;
 mod file_status;
 mod history;
+mod operations;
 mod repository;
 mod sidebar;
 
 use file_status::{FileStatus, FileStatusState};
-use history::{CommitDetail, Cursor, History};
+use history::{CommitDetail, Cursor, History, HistoryFilter, HistoryLocation};
 use repository::{FileDiff, Repository};
 use sidebar::{LocalBranches, RepositoryInfo, SidebarRef, StashEntry};
 use tauri::Manager;
 
 #[tauri::command]
-async fn load_history(cursor: Option<Cursor>) -> Result<History, String> {
-    run_git(move |repository| repository.load_history(cursor)).await
+async fn load_history(
+    cursor: Option<Cursor>,
+    filter: Option<HistoryFilter>,
+) -> Result<History, String> {
+    run_git(move |repository| repository.load_history(cursor, filter)).await
+}
+
+#[tauri::command]
+async fn locate_history(oid: String, cursor: Cursor) -> Result<Option<HistoryLocation>, String> {
+    run_git(move |repository| repository.locate_history(&oid, cursor)).await
+}
+
+#[tauri::command]
+async fn open_repository_directory() -> Result<(), String> {
+    run_git(|repository| {
+        let output = std::process::Command::new("/usr/bin/open")
+            .arg(repository.root)
+            .output()
+            .map_err(|error| error.to_string())?;
+        repository::checked(output, "open repository directory")?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_worktree_file(
+    app: tauri::AppHandle,
+    snapshot_id: String,
+    entry_id: String,
+) -> Result<(), String> {
+    run_git(move |repository| {
+        app.state::<FileStatusState>()
+            .open_file(&repository, &snapshot_id, &entry_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -76,6 +111,8 @@ async fn set_file_staged(
     staged: bool,
 ) -> Result<FileStatus, String> {
     run_git(move |repository| {
+        let coordinator = app.state::<std::sync::Arc<operations::OperationsState>>();
+        let _guard = coordinator.mutation_guard()?;
         app.state::<FileStatusState>()
             .set_staged(&repository, &snapshot_id, &entry_id, staged)
     })
@@ -93,9 +130,17 @@ async fn run_git<T: Send + 'static>(
 fn main() {
     tauri::Builder::default()
         .manage(FileStatusState::default())
+        .manage(std::sync::Arc::new(operations::OperationsState::default()))
         .manage(std::sync::Arc::new(commands::CommandsState::default()))
         .invoke_handler(tauri::generate_handler![
             load_history,
+            locate_history,
+            open_repository_directory,
+            open_worktree_file,
+            operations::operation_context,
+            operations::execute_operation,
+            operations::cancel_operation,
+            operations::repository_state,
             load_repository_info,
             load_local_branches,
             load_remote_branches,

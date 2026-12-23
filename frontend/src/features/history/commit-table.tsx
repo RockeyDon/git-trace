@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { useElementSize } from '../../shared/element-size';
-import { Icon } from '../../shared/icons';
 import { ResizeHandle } from '../../shared/resize-handle';
+import { setTerminalDrag } from '../../shared/terminal-drag';
+import { useRepositoryOperations, type Target } from '../repository-operations';
 import { shortOid, shortRef } from './format';
 import type { GraphRow } from './graph';
 import { historyPageSize } from './history';
 import type { History, HistorySnapshot, HistoryStore, RepositoryRef } from './history';
-import { RefOverflow } from './ref-overflow';
+import { RefBadge, RefOverflow } from './ref-overflow';
 
 const graphRowHeight = 30;
 const graphPadding = 12;
@@ -29,21 +30,19 @@ function GraphCell({ row, width }: { row: GraphRow; width: number }) {
   const origin = x(row.node.lane);
   const middle = graphRowHeight / 2;
   return <svg aria-hidden="true" width={width} height={graphRowHeight} className="graph-cell" fill="none" strokeWidth="1.9">
-    {row.pass.filter((track) => x(track.lane) < width).map((track) => <path key={track.lane} d={`M ${x(track.lane)} 0 V ${graphRowHeight}`} stroke={color(track.color)} />)}
-    {row.incoming && origin < width && <path d={`M ${origin} 0 V ${middle}`} stroke={color(row.node.color)} />}
+    {row.pass.filter(({ from, middle: via, to }) => Math.min(x(from.lane), x(via.lane), x(to.lane)) < width).map(({ from, middle: via, to }) =>
+      <path key={from.lane} stroke={color(from.color)}
+        d={`M ${x(from.lane)} 0 C ${x(from.lane)} 6, ${x(via.lane)} 9, ${x(via.lane)} 15 C ${x(via.lane)} 21, ${x(to.lane)} 24, ${x(to.lane)} 30`} />)}
+    {row.arrivals.filter(track => origin < width || x(track.lane) < width).map(track => <path key={track.lane} stroke={color(track.color)}
+      d={`M ${x(track.lane)} 0 C ${x(track.lane)} 6, ${origin} ${middle - 6}, ${origin} ${middle}`} />)}
     {row.outgoing.filter(({ track }) => origin < width || x(track.lane) < width).map(({ target, track }) => <path key={target} stroke={color(track.color)}
       d={`M ${origin} ${middle} C ${origin} ${middle + 6}, ${x(track.lane)} ${graphRowHeight - 6}, ${x(track.lane)} ${graphRowHeight}`} />)}
     {origin < width + 5 && <circle cx={origin} cy={middle} r="4" fill={color(row.node.color)} className="graph-node" />}
   </svg>;
 }
 
-function RefBadge({ refItem }: { refItem: RepositoryRef }) {
-  return <span className={`ref-badge ref-${refItem.kind}`} title={refItem.name}>
-    <Icon name={refItem.kind} /><span className="truncate">{shortRef(refItem)}</span>
-  </span>;
-}
-
 export function CommitTable({ repo, store, state, open }: { repo: History; store: HistoryStore; state: HistorySnapshot; open: boolean }) {
+  const ops = useRepositoryOperations();
   const { pages, rowCount, selectedIndex, nextPage, oid: selected } = state;
   const refs = useMemo(() => {
     const byOid = new Map<string, RepositoryRef[]>();
@@ -81,12 +80,13 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
 
   useLayoutEffect(() => {
     const panel = viewport.current;
-    if (!panel || selectedIndex < 0) return;
+    if (!open || !panel?.clientHeight || selectedIndex < 0) return;
     const start = selectedIndex * graphRowHeight;
     const end = start + graphRowHeight * 2;
     if (start < panel.scrollTop) panel.scrollTop = start;
     else if (end > panel.scrollTop + panel.clientHeight) panel.scrollTop = end - panel.clientHeight;
-  }, [selectedIndex, state.selectionVersion, viewport]);
+    setScrollTop(panel.scrollTop);
+  }, [selectedIndex, state.selectionVersion, viewport, open, viewSize.height]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
@@ -134,14 +134,18 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
         </div>;
         const isActive = commit.oid === selected;
         const commitRefs = refs.get(commit.oid);
+        const target: Target = { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents };
         return <div key={commit.oid} id={`commit-row-${index}`}
           className={`grid-row commit-row${isActive ? ' selected' : ''}`} role="row" aria-selected={isActive} aria-rowindex={index + 2}
-          onClick={() => { store.selectCommit(commit.oid); viewport.current?.focus({ preventScroll: true }); }}>
+          onClick={() => { store.selectCommit(commit.oid); viewport.current?.focus({ preventScroll: true }); }}
+          onDoubleClick={() => ops.open('checkout', target)} onContextMenu={event => ops.showMenu(event, target)}
+          draggable onDragStart={event => setTerminalDrag(event.dataTransfer, { kind: 'text', text: commit.oid })}>
           <span role="gridcell" className="graph-clip"><GraphCell row={page!.graphRows[index % historyPageSize]} width={columnWidths[0]} /></span>
           <span role="gridcell" className="subject-cell" title={commitRefs ? `${commit.subject}\n${commitRefs.map(({ name }) => name).join(' · ')}` : commit.subject}>
             {(commit.oid === repo.head || commitRefs) && <span className="ref-stack">
               {commit.oid === repo.head && <span className="ref-badge ref-head">HEAD</span>}
-              {commitRefs?.slice(0, 2).map((ref) => <RefBadge key={`${ref.kind}:${ref.name}`} refItem={ref} />)}
+              {commitRefs?.slice(0, 2).map((ref) => open ? <RefBadge key={`${ref.kind}:${ref.name}`} refItem={ref} />
+                : <span key={`${ref.kind}:${ref.name}`} className={`ref-badge ref-${ref.kind}`}>{shortRef(ref)}</span>)}
               {open && commitRefs && commitRefs.length > 2 && <RefOverflow refs={commitRefs} hiddenCount={commitRefs.length - 2} />}
             </span>}
             <span className="truncate">{commit.subject || '（无提交说明）'}</span>

@@ -1,16 +1,29 @@
 import { useId, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import type { CSSProperties } from 'react';
 import { DiffContent } from '../../shared/diff-content';
 import { useElementSize } from '../../shared/element-size';
 import { IconButton } from '../../shared/icon-button';
+import { Icon, type IconName } from '../../shared/icons';
 import { PanelHeader } from '../../shared/panel-header';
 import { ResizeHandle } from '../../shared/resize-handle';
 import { startFocusedPolling } from './focus-poll';
+import { useRepositoryOperations, type Target } from '../repository-operations';
+import { setTerminalDrag } from '../../shared/terminal-drag';
 import { createFileStatusStore, entryPath, groups, statusLabel } from './file-status-store';
 import './file-status.css';
 
+const statusIcons: Record<string, IconName> = { A: 'stage', D: 'unstage', M: 'edit', T: 'edit', R: 'rename', C: 'copy' };
+
 export function FileStatusPanel({ open }: { open: boolean }) {
   const [store] = useState(() => createFileStatusStore());
+  const operations = useRepositoryOperations();
+  const [repositoryPath, setRepositoryPath] = useState<string>();
+  useLayoutEffect(() => {
+    let active = true;
+    void invoke<{ path: string }>('load_repository_info').then(info => { if (active) setRepositoryPath(info.path); });
+    return () => { active = false; };
+  }, []);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const heading = useId();
   const diffHeading = useId();
@@ -26,11 +39,16 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     const stop = startFocusedPolling(window, () => void store.poll());
     return () => { stop(); store.close(); };
   }, [open, store]);
+  useLayoutEffect(() => {
+    const refresh = () => { if (open) void store.poll(); };
+    window.addEventListener('gittrace:repository-changed', refresh);
+    return () => window.removeEventListener('gittrace:repository-changed', refresh);
+  }, [open, store]);
 
   if (!open) return null;
   const { snapshot, selected, loading, operation, loadError, actionError, diff } = state;
   const busy = loading || operation !== null;
-  const unavailable = busy || loadError !== null;
+  const unavailable = busy || operations.busy || loadError !== null;
 
   return <section ref={panel} className="worktree-panel" aria-labelledby={heading}>
     <PanelHeader id={heading} label="文件状态" icon="file" count={snapshot?.entries.length}
@@ -46,16 +64,29 @@ export function FileStatusPanel({ open }: { open: boolean }) {
       <div className="panel-scroll worktree-list" aria-label="变更文件" aria-busy={busy}>
         {groups.map(({ group, label }) => {
           const entries = snapshot.entries.filter((entry) => entry.group === group);
-          return <section key={group} aria-label={label}>
-            <h3 className="worktree-group-heading">{label}<span className="panel-count">{entries.length}</span></h3>
+          return <section key={group} className="worktree-group" data-group={group} aria-label={label}>
+            <h3 className="worktree-group-heading"><Icon name={group === 'staged' ? 'check' : 'edit'} />
+              {label}<span className="panel-count">{entries.length}</span>
+              {group === 'unstaged' && <IconButton icon="stash" label="贮藏未暂存改动" disabled={unavailable || !entries.length}
+                onClick={() => operations.open('createStash')} />}
+            </h3>
             {!entries.length ? <p className="worktree-group-empty">无文件</p> : <ul>{entries.map((entry) => {
               const [code, status, tone] = statusLabel(entry.status);
               const path = entryPath(entry);
-              const verb = group === 'staged' ? '取消暂存' : '暂存';
+              const verb = group === 'staged' ? '取消暂存' : entry.status === 'U' ? '标为已解决' : '暂存';
+              const target: Target = { kind: 'file', name: entry.path, snapshotId: snapshot.snapshotId, entryId: entry.id, group };
               return <li className="worktree-row" key={entry.path}>
                 <button className="file-row" type="button" title={`${path} · ${status}`} aria-label={`${path} · ${status}`}
-                  aria-pressed={entry.id === selected?.id} aria-disabled={unavailable} onClick={() => void store.select(entry)}>
-                  <span className={`file-status status-${tone}`} aria-hidden="true">{code}</span>
+                  aria-pressed={entry.id === selected?.id} aria-disabled={unavailable} onClick={() => void store.select(entry)}
+                  onContextMenu={event => operations.showMenu(event, target)} draggable
+                  onDragStart={event => {
+                    const root = repositoryPath;
+                    if (root) setTerminalDrag(event.dataTransfer, { kind: 'text', text: `${root}/${entry.path}` });
+                    else event.preventDefault();
+                  }}>
+                  <span className={`file-status status-${tone}`} title={status} aria-hidden="true">
+                    {statusIcons[code] ? <Icon name={statusIcons[code]} /> : code}
+                  </span>
                   <span className="file-name truncate">{path}</span>
                 </button>
                 {entry.actionable ? <IconButton className="worktree-button" icon={group === 'staged' ? 'unstage' : 'stage'} label={`${verb}：${path}`} tooltip={verb}

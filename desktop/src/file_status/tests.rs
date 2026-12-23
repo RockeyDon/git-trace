@@ -223,7 +223,7 @@ fn stale_snapshot_and_index_lock_never_overwrite_other_writes() {
 }
 
 #[test]
-fn a_conflict_is_listed_once_and_cannot_be_staged() {
+fn a_conflict_is_listed_once_and_resolution_can_be_staged() {
     let repo = Fixture::new();
     repo.seed(&["file"]);
     repo.git(&["checkout", "-qb", "other"]);
@@ -241,8 +241,13 @@ fn a_conflict_is_listed_once_and_cannot_be_staged() {
     assert_eq!(status.entries.len(), 1);
     let conflicted = item(&status, "file", Group::Unstaged);
     assert_eq!(conflicted.status, 'U');
-    assert!(!conflicted.actionable);
-    assert!(state
+    assert!(conflicted.actionable);
+    repo.write("file", "resolved\n");
+    let status = state.load(&repo.0).unwrap();
+    let conflicted = item(&status, "file", Group::Unstaged);
+    state
         .set_staged(&repo.0, &status.snapshot_id, &conflicted.id, true)
-        .is_err());
+        .unwrap();
+    assert!(repo.git(&["ls-files", "--unmerged"]).is_empty());
+    assert_eq!(repo.git(&["show", ":file"]), b"resolved\n");
 }

@@ -3,9 +3,8 @@
 .icon-button { background: transparent; color: var(--soft-text); cursor: pointer; }
 .icon-button:hover, .icon-button[aria-expanded='true'] { background: var(--selected); color: var(--blue); }
 .icon-button[aria-disabled='true'], .icon-button:disabled { opacity: .55; cursor: default; }
-.icon-button-tip { position: absolute; bottom: calc(100% + 3px); right: 0; z-index: 5; opacity: 0; visibility: hidden; pointer-events: none; }
-.icon-button-tip { padding: 3px 6px; border-radius: 4px; background: var(--tooltip-bg); color: var(--tooltip-fg); font-size: var(--font-size-small); white-space: nowrap; }
-.icon-button:hover .icon-button-tip, .icon-button:focus-visible .icon-button-tip { opacity: 1; visibility: visible; transition: opacity .1s .25s; }
+.icon-button-tip { position: fixed; z-index: 60; max-width: calc(100vw - 8px); pointer-events: none; overflow-wrap: anywhere; }
+.icon-button-tip { padding: 3px 6px; border-radius: 4px; background: var(--tooltip-bg); color: var(--tooltip-fg); font-size: var(--font-size-small); }
 .panel-heading { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 11px; border-bottom: 1px solid var(--line); }
 .panel-heading { height: var(--section-header-height); flex: none; background: var(--panel-header); }
 .panel-heading > :is(h2, h3) { flex: none; color: var(--soft-text); font-size: var(--font-size-label); font-weight: var(--font-weight-semibold); }

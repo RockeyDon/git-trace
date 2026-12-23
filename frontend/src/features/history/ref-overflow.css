@@ -37,9 +37,18 @@
 .ref-overflow-panel:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ref-overflow-title { margin: 0; padding: 3px 5px 6px; color: var(--muted); font-size: var(--font-size-small); font-weight: var(--font-weight-semibold); }
 .ref-overflow-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.ref-overflow-item { display: grid; grid-template-columns: 50px minmax(0, 1fr); align-items: start; gap: 6px; padding: 3px 5px; }
+.ref-overflow-item { display: grid; grid-template-columns: 50px minmax(0, 1fr); width: 100%; align-items: start; gap: 6px; padding: 3px 5px; text-align: left; }
+.ref-overflow-item, .ref-detail-actions button { border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ref-overflow-item:hover, .ref-detail-actions button:enabled:hover { background: var(--hover); }
 .ref-overflow-kind { width: fit-content; padding: 1px 4px; border-radius: 4px; font-size: var(--font-size-compact); line-height: 15px; white-space: nowrap; }
 .ref-overflow-kind[data-kind='branch'] { color: var(--ref-branch-fg); background: var(--ref-branch-bg); }
 .ref-overflow-kind[data-kind='remote'] { color: var(--ref-remote-fg); background: var(--ref-remote-bg); }
 .ref-overflow-kind[data-kind='tag'] { color: var(--ref-tag-fg); background: var(--ref-tag-bg); }
 .ref-overflow-name { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-small); line-height: 17px; }
+.ref-detail-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 8px; margin: 0; padding: 3px 5px 7px; }
+.ref-detail-fields dt { color: var(--muted); }
+.ref-detail-fields dd { overflow-wrap: anywhere; }
+.ref-detail-actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 0 0; border-top: 1px solid var(--line); }
+.ref-detail-actions button { padding: 3px 5px; border: 1px solid var(--line); }
+.ref-detail-actions button[data-danger='true'] { color: var(--error-fg); }
+.ref-detail-actions button:disabled { opacity: .5; cursor: not-allowed; }

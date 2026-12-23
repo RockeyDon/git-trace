@@ -4,6 +4,10 @@
   --window-bg: #eff2f6;
   --sidebar: #f6f8fb;
   --panel-header: #f8f9fc;
+  --context-menu-bg: #f5f8fbd9;
+  --context-menu-sheen: #ffffff70;
+  --context-menu-border: #b9c8dc80;
+  --context-menu-highlight: #ffffffb3;
   --line: #e3e8f0;
   --frame-line: #d5deeb;
   --row-line: #edf0f5;
@@ -50,6 +54,10 @@
   --status-modified-bg: #e3edfd;
   --status-renamed-fg: #694293;
   --status-renamed-bg: #ede6f7;
+  --worktree-modified-fg: #97621d;
+  --worktree-modified-bg: #fbefd9;
+  --worktree-staged-heading: #eff6f2;
+  --worktree-action-hover: #dce8fb;
   --diff-added-fg: #1f5c3c;
   --diff-added-bg: #e9f7ed;
   --diff-added-line: #a4d8b4;

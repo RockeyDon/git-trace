@@ -1,43 +1,67 @@
-import type { CommitEntry } from './history';
+import type { CommitEntry, GraphLayout } from './history';
 
 export type Track = { lane: number; color: number };
 export type Link = { target: string; track: Track };
-export type GraphRow = { node: Track; incoming: boolean; pass: Track[]; outgoing: Link[] };
-export type GraphCheckpoint = { active: [string, Track][]; nextColor: number };
+export type GraphRow = {
+  node: Track; arrivals: Track[]; pass: { from: Track; middle: Track; to: Track }[]; outgoing: Link[];
+};
+type ActiveTrack = Track & { id: number; target: string; route: string | null; group: number; distance: number };
+export type GraphCheckpoint = { active: ActiveTrack[]; nextId: number; nextColor: number; layout: GraphLayout };
 
-// The widest graph column can show 28 lanes; farther-right lanes still track topology but need no per-row pass line.
-const visibleLaneLimit = 28;
+export function createGraphBuilder(checkpoint?: GraphCheckpoint, initialLayout: GraphLayout = { head: null, routes: [] }) {
+  const layout = checkpoint?.layout ?? initialLayout;
+  const routes = new Map(layout.routes.map(route => [route.id, route]));
+  let active = checkpoint?.active.map(track => ({ ...track })) ?? [];
+  let nextId = checkpoint?.nextId ?? 0;
+  let nextColor = checkpoint?.nextColor ?? 1;
 
-export function createGraphBuilder(checkpoint?: GraphCheckpoint) {
-  const active = new Map<string, Track>(checkpoint?.active);
-  const lanes: (Track | undefined)[] = [];
-  for (const track of active.values()) lanes[track.lane] = track;
-  let nextColor = checkpoint?.nextColor ?? 0;
+  const compare = (a: ActiveTrack, b: ActiveTrack) => a.group - b.group || a.distance - b.distance || a.id - b.id;
 
-  function openLane(start: number): Track {
-    let lane = start;
-    while (lanes[lane]) ++lane;
-    return { lane, color: nextColor++ };
+  function ranked(tracks: ActiveTrack[]) {
+    let lane = layout.head ? 1 : 0;
+    return [...tracks].sort(compare)
+      .map(track => ({ ...track, lane: track.group === -1 ? 0 : lane++ }));
+  }
+
+  function routeTrack(track: ActiveTrack, route: string | null): ActiveTrack {
+    if (route === 'head') return { ...track, route, group: -1, distance: 0, color: 0 };
+    const metadata = route ? routes.get(route) : undefined;
+    if (!metadata) return { ...track, route };
+    return { ...track, route, group: metadata.kind === 'merged' ? 0 : 1, distance: metadata.kind === 'merged' ? 0 : metadata.distance };
+  }
+
+  function newTrack(target: string, source?: ActiveTrack): ActiveTrack {
+    const track = { id: nextId++, target, route: null, lane: 0, color: nextColor++, group: 0, distance: 0 };
+    return source?.group === 1 ? { ...track, route: source.route, group: source.group, distance: source.distance } : track;
   }
 
   return {
-    checkpoint(): GraphCheckpoint { return { active: [...active], nextColor }; },
-    append(commits: readonly Pick<CommitEntry, 'oid' | 'parents'>[]) {
-      return commits.map<GraphRow>(({ oid, parents }) => {
-        const track = active.get(oid);
-        const node = track ?? openLane(0);
-        active.delete(oid);
-        lanes[node.lane] = undefined;
-        const pass = lanes.slice(0, visibleLaneLimit).filter((track): track is Track => track !== undefined);
-        const outgoing: Link[] = [];
-        // Git gives children before parents. Keep pending parent lanes alive across page boundaries.
-        [...new Set(parents)].forEach((parent, parentIndex) => {
-          const targetTrack = active.get(parent) ?? (parentIndex === 0 ? node : openLane(node.lane + 1));
-          active.set(parent, targetTrack);
-          lanes[targetTrack.lane] = targetTrack;
-          if (node.lane < visibleLaneLimit || targetTrack.lane < visibleLaneLimit) outgoing.push({ target: parent, track: targetTrack });
-        });
-        return { node, incoming: track !== undefined, pass, outgoing };
+    checkpoint(): GraphCheckpoint { return { active: active.map(track => ({ ...track })), nextId, nextColor, layout }; },
+    append(commits: readonly Pick<CommitEntry, 'oid' | 'parents' | 'graphRoute'>[]) {
+      return commits.map<GraphRow>(({ oid, parents, graphRoute }) => {
+        const arrivals = active.filter(track => track.target === oid);
+        const remaining = active.filter(track => track.target !== oid);
+        const route = oid === layout.head ? 'head' : graphRoute;
+        const inherited = arrivals.find(track => track.route === route) ?? arrivals[0] ?? newTrack(oid);
+        const nodeTrack = route === undefined || route === null ? inherited : routeTrack(inherited, route);
+        const middleTracks = ranked([...remaining, nodeTrack]);
+        const node = middleTracks.find(track => track.id === nodeTrack.id)!;
+        const outgoingTracks = [...new Set(parents)].map((parent, index) => index === 0
+          ? { ...node, target: parent } : newTrack(parent, node));
+        const middleRemaining = middleTracks.filter(track => track.id !== node.id);
+        // Edges to the same parent share its pending track instead of detouring through a new outside lane.
+        const byTarget = new Map<string, ActiveTrack>();
+        for (const track of [...middleRemaining, ...outgoingTracks]) {
+          const previous = byTarget.get(track.target);
+          if (!previous || compare(track, previous) < 0) byTarget.set(track.target, track);
+        }
+        const bottomTracks = ranked([...byTarget.values()]);
+        const byBottomTarget = new Map(bottomTracks.map(track => [track.target, track]));
+        const byMiddleId = new Map(middleRemaining.map(track => [track.id, track]));
+        const pass = remaining.map(from => ({ from, middle: byMiddleId.get(from.id)!, to: byBottomTarget.get(from.target)! }));
+        const outgoing = outgoingTracks.map(track => ({ target: track.target, track: byBottomTarget.get(track.target)! }));
+        active = bottomTracks;
+        return { node, arrivals, pass, outgoing };
       });
     },
   };

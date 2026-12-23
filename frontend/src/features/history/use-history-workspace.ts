@@ -4,7 +4,15 @@ import { createHistoryStore, type HistoryStore } from './history';
 
 export function useHistoryWorkspace() {
   const [store] = useState(() => createHistoryStore(historyApi));
-  useEffect(() => { void store.loadHistory(); return () => store.dispose(); }, [store]);
+  useEffect(() => {
+    const refresh = () => void store.loadHistory(undefined, true);
+    window.addEventListener('gittrace:repository-changed', refresh);
+    void store.loadHistory();
+    return () => {
+      window.removeEventListener('gittrace:repository-changed', refresh);
+      store.dispose();
+    };
+  }, [store]);
   return store;
 }
 

@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { DiffContent } from '../../shared/diff-content';
 import { PanelHeader } from '../../shared/panel-header';
 import { ResizeHandle } from '../../shared/resize-handle';
+import { setTerminalDrag } from '../../shared/terminal-drag';
 import { shortOid } from './format';
 import { PanelError, PanelMessage } from './history-message';
 import type { ChangedFile, CommitDetail, HistorySnapshot, HistoryStore } from './history';
@@ -69,7 +70,7 @@ export function CommitInspection({ state, store }: { state: HistorySnapshot; sto
             const statusCode = entry.status.slice(0, 1);
             const status = fileStatus[statusCode];
             return <li key={index}><button type="button" className="file-row" aria-pressed={index === fileIndex} title={filePath(entry)}
-              onClick={() => store.selectFile(index)}>
+              onClick={() => store.selectFile(index)} draggable onDragStart={event => setTerminalDrag(event.dataTransfer, { kind: 'text', text: entry.path })}>
               <span className={`file-status status-${status?.tone ?? 'neutral'}`} aria-label={status?.label ?? entry.status}>{statusCode}</span>
               <FileName file={entry} />
             </button></li>;

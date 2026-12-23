@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileDiff } from '../../shared/diff';
-import { createHistoryStore as createStore, historyIdleMs } from './history';
-import type { CommitDetail, History, HistoryCursor } from './history';
+import { createHistoryStore as createStore, defaultHistoryFilter, historyIdleMs } from './history';
+import type { CommitDetail, CommitEntry, History, HistoryApi, HistoryCursor, HistoryFilter, HistoryLocation } from './history';
 
 function deferred<T>() {
   let resolve!: (data: T) => void;
@@ -14,15 +14,14 @@ const detail = (oid: string): CommitDetail => ({
   oid, parents: [], subject: oid, author: 'name', email: 'name@example.com', date: '', message: oid,
   files: [{ path: 'main.ts', status: 'M', oldPath: null }, { path: 'second.ts', status: 'A', oldPath: null }],
 });
-const history: History = {
-  repository: 'knowledge-admin', head: 'head', commits: [detail('other'), detail('head')], refs: [], cursor: { offset: 0, tips: ['head'] }, nextCursor: null,
-};
-const cursor: HistoryCursor = { offset: 30, tips: ['head'] };
+const firstCursor: HistoryCursor = { offset: 0, tips: ['head'], filter: defaultHistoryFilter, graphLayout: { head: 'head', routes: [] } };
+const history: History = { repository: 'knowledge-admin', head: 'head', commits: [detail('other'), detail('head')], refs: [], cursor: firstCursor, nextCursor: null };
+const cursor: HistoryCursor = { ...firstCursor, offset: 30 };
 const firstPage = { ...history, commits: [...history.commits, ...Array.from({ length: 28 }, (_, i) => detail(`older-${i}`))], nextCursor: cursor };
 const textDiff = (text: string): FileDiff => ({ kind: 'text', text });
 const stores: ReturnType<typeof createStore>[] = [];
-function createHistoryStore(api: Parameters<typeof createStore>[0]) {
-  const store = createStore(api);
+function createHistoryStore(api: Omit<HistoryApi, 'locateHistory'> & Partial<Pick<HistoryApi, 'locateHistory'>>) {
+  const store = createStore({ locateHistory: async () => null, ...api });
   stores.push(store);
   return store;
 }
@@ -110,13 +109,13 @@ describe('history pages', () => {
     const loadCommit = vi.fn(async (oid: string) => detail(oid));
     const store = createHistoryStore({ loadHistory, loadCommit, loadFileDiff: async () => textDiff('original') });
     await store.loadHistory();
-    expect(loadHistory.mock.calls).toEqual([[null]]);
+    expect(loadHistory.mock.calls).toEqual([[null, defaultHistoryFilter]]);
     const loading = store.loadNextPage();
     await store.loadNextPage();
     reply.resolve({ ...history, head: null, commits: [detail('past')] });
     await loading;
     await store.loadNextPage();
-    expect(loadHistory.mock.calls).toEqual([[null], [cursor]]);
+    expect(loadHistory.mock.calls).toEqual([[null, defaultHistoryFilter], [cursor]]);
     expect(loadCommit).toHaveBeenCalledExactlyOnceWith('head');
     expect(store.getSnapshot()).toMatchObject({ history: { data: { head: 'head', commits: [] } }, fileIndex: 0 });
     expect(store.getSnapshot().pages.get(0)?.commits).toEqual(first.commits);
@@ -132,7 +131,7 @@ describe('history pages', () => {
     await store.loadNextPage();
     expect(store.getSnapshot()).toMatchObject({ nextPage: { kind: 'error', message: 'page failed' }, oid: 'head', history: { data: { nextCursor: cursor } } });
     await store.loadNextPage('head');
-    expect(loadHistory.mock.calls).toEqual([[null], [cursor], [cursor]]);
+    expect(loadHistory.mock.calls).toEqual([[null, defaultHistoryFilter], [cursor], [cursor]]);
     expect(store.getSnapshot()).toMatchObject({ nextPage: { kind: 'idle' }, oid: 'past' });
   });
 
@@ -148,15 +147,36 @@ describe('history pages', () => {
     await loading;
     expect(store.getSnapshot()).toMatchObject({ history: { data: { ...history, commits: [] } }, oid: 'head' });
   });
+
+  it('reloads a layout snapshot explicitly rejected as expired', async () => {
+    const loadHistory = vi.fn<(cursor: HistoryCursor | null) => Promise<History>>()
+      .mockResolvedValueOnce(firstPage)
+      .mockRejectedValueOnce('HISTORY_SNAPSHOT_EXPIRED: reload history')
+      .mockResolvedValueOnce(firstPage);
+    const store = createHistoryStore({ loadHistory, loadCommit: async oid => detail(oid), loadFileDiff: async () => textDiff('') });
+    await store.loadHistory();
+    await store.loadNextPage();
+    expect(loadHistory.mock.calls).toEqual([[null, defaultHistoryFilter], [cursor], [null, defaultHistoryFilter]]);
+    expect(store.getSnapshot()).toMatchObject({ nextPage: { kind: 'idle' }, oid: 'head', rowCount: 30 });
+  });
+
+  it('reports a missing layout contract instead of constructing an arbitrary graph', async () => {
+    const store = createHistoryStore({ loadHistory: async () => ({ ...history, cursor: { ...firstCursor, graphLayout: undefined } }),
+      loadCommit: async oid => detail(oid), loadFileDiff: async () => textDiff('') });
+    await store.loadHistory();
+    expect(store.getSnapshot()).toMatchObject({ history: { kind: 'error', message: 'Git returned a history snapshot without graph layout.' } });
+    expect(store.getSnapshot().pages.size).toBe(0);
+  });
 });
 
 describe('idle history cache', () => {
+  const initialCursor = { ...firstCursor, tips: ['commit-0'] };
   function fixture() {
     const rows = Array.from({ length: 120 }, (_, index) => ({ ...detail(`commit-${index}`), parents: index < 119 ? [`commit-${index + 1}`] : [] }));
     const loadHistory = vi.fn(async (cursor: HistoryCursor | null): Promise<History> => {
       const offset = cursor?.offset ?? 0;
-      return { ...history, head: 'commit-0', cursor: { offset, tips: ['commit-0'] }, commits: rows.slice(offset, offset + 30),
-        nextCursor: offset + 30 < rows.length ? { offset: offset + 30, tips: ['commit-0'] } : null };
+      return { ...history, head: 'commit-0', cursor: { ...initialCursor, offset }, commits: rows.slice(offset, offset + 30),
+        nextCursor: offset + 30 < rows.length ? { ...initialCursor, offset: offset + 30 } : null };
     });
     const store = createHistoryStore({ loadHistory, loadCommit: async (oid) => detail(oid), loadFileDiff: async () => textDiff('selected') });
     return { store, loadHistory };
@@ -185,12 +205,40 @@ describe('idle history cache', () => {
 
     store.visibleRange(2, 12, true);
     await store.ensureRange(0, 20);
-    expect(loadHistory).toHaveBeenLastCalledWith({ offset: 0, tips: ['commit-0'] });
+    expect(loadHistory).toHaveBeenLastCalledWith(initialCursor);
     expect(store.getSnapshot().pages.get(0)?.graphRows).toEqual(originalFirst);
     store.visibleRange(100, 110, true);
     await store.ensureRange(95, 115);
-    expect(loadHistory).toHaveBeenLastCalledWith({ offset: 90, tips: ['commit-0'] });
+    expect(loadHistory).toHaveBeenLastCalledWith({ ...initialCursor, offset: 90 });
     expect(store.getSnapshot().pages.get(90)?.graphRows).toEqual(originalLast);
+  });
+
+  it('retains reserved branch lanes when replaying an evicted first page', async () => {
+    vi.useFakeTimers();
+    const graphLayout = { head: 'commit-0', routes: [
+      { id: 'near-tip', kind: 'unmerged' as const, distance: 3 }, { id: 'far-tip', kind: 'unmerged' as const, distance: 20 },
+    ] };
+    const rows: CommitEntry[] = Array.from({ length: 65 }, (_, index) => ({ ...detail(`commit-${index}`),
+      parents: index < 64 ? [`commit-${index + 1}`] : [], graphRoute: 'head' }));
+    rows[0] = { ...rows[0], parents: ['commit-2', 'deleted'] };
+    rows[1] = { ...rows[1], oid: 'deleted', parents: ['commit-2'], graphRoute: null };
+    const loadHistory = vi.fn(async (cursor: HistoryCursor | null): Promise<History> => {
+      const offset = cursor?.offset ?? 0;
+      return { ...history, head: 'commit-0', cursor: { ...initialCursor, graphLayout, offset }, commits: rows.slice(offset, offset + 30),
+        nextCursor: offset + 30 < rows.length ? { ...initialCursor, graphLayout, offset: offset + 30 } : null };
+    });
+    const store = createHistoryStore({ loadHistory, loadCommit: async oid => detail(oid), loadFileDiff: async () => textDiff('') });
+    await store.loadHistory();
+    await store.loadNextPage();
+    const original = store.getSnapshot().pages.get(0)!;
+    expect(original.graphRows[1].node.lane).toBe(1);
+    store.visibleRange(38, 49, true);
+    await vi.advanceTimersByTimeAsync(historyIdleMs);
+    expect(store.getSnapshot().pages.has(0)).toBe(false);
+    store.visibleRange(0, 10, true);
+    await store.ensureRange(0, 20);
+    expect(store.getSnapshot().pages.get(0)).toEqual(original);
+    expect(loadHistory).toHaveBeenLastCalledWith({ ...initialCursor, graphLayout });
   });
 
   it('restarts the timer when the vertical viewport moves and cancels it on disposal', async () => {
@@ -264,7 +312,7 @@ describe('idle history cache', () => {
     const oldSelection = store.selectIndex(0);
     store.selectCommit('commit-35');
     response.resolve({ ...history, commits: Array.from({ length: 30 }, (_, index) => detail(`commit-${index}`)),
-      nextCursor: { offset: 30, tips: ['commit-0'] } });
+      nextCursor: { ...initialCursor, offset: 30 } });
     await oldSelection;
     expect(store.getSnapshot()).toMatchObject({ oid: 'commit-35', selectedIndex: 35 });
   });
@@ -295,9 +343,88 @@ describe('idle history cache', () => {
     loadHistory.mockReturnValueOnce(response.promise);
     const request = store.loadNextPage();
     await vi.advanceTimersByTimeAsync(historyIdleMs);
-    response.resolve({ ...history, cursor: { offset: 30, tips: ['commit-0'] }, commits: Array.from({ length: 30 }, (_, i) => detail(`late-${i}`)) });
+    response.resolve({ ...history, cursor: { ...initialCursor, offset: 30 }, commits: Array.from({ length: 30 }, (_, i) => detail(`late-${i}`)) });
     await request;
     expect([...store.getSnapshot().pages.keys()]).toEqual([0]);
     expect(store.getSnapshot().rowCount).toBe(60);
+  });
+});
+
+describe('locating history commits', () => {
+  const allRows = Array.from({ length: 120 }, (_, index) => ({ ...detail(`row-${index}`), parents: index < 119 ? [`row-${index + 1}`] : [] }));
+  const pinned = { ...firstCursor, tips: ['row-0'] };
+  const far = { index: 106, cursor: { ...pinned, offset: 90 } };
+  const current: HistoryFilter = { scope: 'current', showRemotes: false };
+  function page(cursor: HistoryCursor | null, filter = defaultHistoryFilter): History {
+    const pageCursor = cursor ?? { ...pinned, filter };
+    const { offset } = pageCursor;
+    const rows = pageCursor.filter.scope === 'current' ? allRows.slice(0, 2) : allRows;
+    return { ...history, head: 'row-0', cursor: pageCursor, commits: rows.slice(offset, offset + 30),
+      nextCursor: offset + 30 < rows.length ? { ...pageCursor, offset: offset + 30 } : null };
+  }
+  function fixture() {
+    const loadHistory = vi.fn(async (cursor: HistoryCursor | null, filter?: HistoryFilter) => page(cursor, filter));
+    const locateHistory = vi.fn(async (_oid: string, cursor: HistoryCursor): Promise<HistoryLocation | null> => cursor.filter.scope === 'all' ? far : null);
+    const store = createHistoryStore({ loadHistory, locateHistory, loadCommit: async (oid) => detail(oid), loadFileDiff: async () => textDiff('') });
+    return { store, loadHistory, locateHistory };
+  }
+
+  it('locates a distant row without caching intermediate pages and preserves its graph', async () => {
+    const { store, loadHistory, locateHistory } = fixture();
+    const expected = fixture().store;
+    await expected.loadHistory();
+    for (let next = 0; next < 3; next++) await expected.loadNextPage();
+    await store.loadHistory();
+    expect(await store.locateCommit('ROW-106')).toBe(true);
+    expect(locateHistory).toHaveBeenCalledExactlyOnceWith('row-106', pinned);
+    expect(loadHistory.mock.calls.map(([cursor]) => cursor?.offset ?? 0)).toEqual([0, 30, 60, 90]);
+    const state = store.getSnapshot();
+    expect(state).toMatchObject({ oid: 'row-106', selectedIndex: 106, rowCount: 120, selectionVersion: 1 });
+    expect([...state.pages.keys()]).toEqual([0, 90]);
+    expect(state.pages.get(90)?.graphRows).toEqual(expected.getSnapshot().pages.get(90)?.graphRows);
+    await store.ensureRange(62, 64);
+    expect(store.getSnapshot().pages.get(60)?.graphRows).toEqual(expected.getSnapshot().pages.get(60)?.graphRows);
+  });
+
+  it('uses the active filter, reports hidden commits, and restores selection on repository refresh', async () => {
+    const { store, loadHistory, locateHistory } = fixture();
+    await store.loadHistory(current);
+    expect(loadHistory).toHaveBeenLastCalledWith(null, current);
+    expect(await store.locateCommit('row-106')).toBe(false);
+    expect(locateHistory).toHaveBeenLastCalledWith('row-106', { ...pinned, filter: current });
+    expect(store.getSnapshot()).toMatchObject({ oid: 'row-0', rowCount: 2 });
+
+    await store.loadHistory(defaultHistoryFilter);
+    await store.locateCommit('row-106');
+    await store.loadHistory(undefined, true);
+    expect(store.getSnapshot()).toMatchObject({ oid: 'row-106', selectedIndex: 106 });
+  });
+
+  it('does not let an older locate reply select through a newer click or filter change', async () => {
+    const { store, locateHistory } = fixture();
+    await store.loadHistory();
+    for (const supersede of [() => store.selectCommit('row-15'), () => store.loadHistory(current)]) {
+      const reply = deferred<HistoryLocation>();
+      locateHistory.mockReturnValueOnce(reply.promise);
+      const attempt = store.locateCommit('row-106');
+      await supersede();
+      reply.resolve(far);
+      await expect(attempt).rejects.toMatchObject({ name: 'AbortError' });
+      expect(store.getSnapshot().oid).not.toBe('row-106');
+    }
+  });
+
+  it('stops graph replay after a newer selection arrives', async () => {
+    const { store, loadHistory } = fixture();
+    await store.loadHistory();
+    const pending = deferred<History>();
+    loadHistory.mockReturnValueOnce(pending.promise);
+    const attempt = store.locateCommit('row-106');
+    await Promise.resolve();
+    store.selectCommit('row-15');
+    pending.resolve(page({ ...pinned, offset: 30 }));
+    await expect(attempt).rejects.toMatchObject({ name: 'AbortError' });
+    expect(loadHistory).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot()).toMatchObject({ oid: 'row-15', selectedIndex: 15, rowCount: 30 });
   });
 });

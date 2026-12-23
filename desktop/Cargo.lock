@@ -1052,6 +1052,7 @@ dependencies = [
  "nix 0.29.0",
  "portable-pty",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

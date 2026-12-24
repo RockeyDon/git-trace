@@ -32,7 +32,7 @@
 
 ### 项目库
 - **入口**: `desktop/src/project_library.rs` 与 `frontend/src/features/project-browser/`
-- **描述**: 用虚拟文件夹整理仓库，按行列保存网格位置，校验占位与移动规则，原子保存并迁移 JSON。
+- **描述**: 用虚拟文件夹平铺整理各 worktree，导入同仓库条目，保存名称与网格位置并原子持久化。
 - **更新**: 2026-12-24
 
 ### 项目窗口
@@ -44,3 +44,18 @@
 - **入口**: `desktop/src/repository.rs` 的 `Repository`
 - **描述**: 识别工作区根目录与 worktree，初始化普通目录，为项目业务提供隔离 Git 命令入口。
 - **更新**: 2026-12-23
+
+### Worktree 管理
+- **入口**: `desktop/src/worktrees.rs` 与 `desktop/src/worktree_commands.rs`
+- **描述**: 发现同仓库 worktree，创建分支和目录，校验删除快照并协调窗口、终端与项目记录。
+- **更新**: 2026-12-24
+
+### 共享仓库写入协调
+- **入口**: `desktop/src/repository_locks.rs` 与 `desktop/src/operations/mod.rs`
+- **描述**: 按 Git common directory 共享写锁，各 worktree 保留独立快照、取消和关闭状态。
+- **更新**: 2026-12-24
+
+### 上下文目录选择
+- **入口**: `desktop/src/directory_picker.rs`，由项目库与 worktree 命令调用
+- **描述**: 原生面板绑定来源窗口，优先使用当前输入附近目录，结合项目与最近位置恢复浏览上下文。
+- **更新**: 2026-12-24

@@ -14,6 +14,16 @@ pub struct Repository {
 }
 
 impl Repository {
+    pub(crate) fn inspect_directory(path: &Path) -> Result<(PathBuf, bool), String> {
+        let path = normalize_directory(path)?;
+        match probe_repository(&path)? {
+            Probe::Repository(root) => Ok((root, true)),
+            Probe::NoRepository => Ok((path, false)),
+            Probe::Bare => Err("Bare Git repositories are not supported.".into()),
+            Probe::Invalid(error) => Err(error),
+        }
+    }
+
     pub fn discover_or_init(path: &Path) -> Result<Self, String> {
         let path = normalize_directory(path)?;
         match probe_repository(&path)? {
@@ -22,7 +32,7 @@ impl Repository {
                 let mut git = clean_git_environment();
                 let output = git
                     .current_dir(&path)
-                    .args(["init", "--quiet"])
+                    .args(["init", "--quiet", "--initial-branch=main"])
                     .output()
                     .map_err(|error| {
                         format!("Could not start Git to initialize repository: {error}")

@@ -12,7 +12,7 @@ use runner::Progress;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::ipc::Channel;
+use tauri::{ipc::Channel, Manager};
 use types::{
     Context, OperationKind, OperationProgress, OperationRequest, OperationResult, RepositoryState,
 };
@@ -20,6 +20,7 @@ use types::{
 #[derive(Default)]
 pub struct OperationsState {
     mutation: Mutex<()>,
+    shared_mutation: Arc<Mutex<()>>,
     closing: AtomicBool,
     snapshots: Mutex<HashMap<String, (std::path::PathBuf, String, Context)>>,
     order: Mutex<VecDeque<String>>,
@@ -28,6 +29,11 @@ pub struct OperationsState {
 }
 
 struct ActiveOperation<'a>(&'a OperationsState);
+
+pub struct MutationGuard<'a> {
+    _shared: MutexGuard<'a, ()>,
+    _local: MutexGuard<'a, ()>,
+}
 
 impl Drop for ActiveOperation<'_> {
     fn drop(&mut self) {
@@ -38,6 +44,13 @@ impl Drop for ActiveOperation<'_> {
 }
 
 impl OperationsState {
+    pub fn for_repository(repository: &Repository) -> Result<Self, String> {
+        Ok(Self {
+            shared_mutation: crate::repository_locks::for_repository(repository)?,
+            ..Self::default()
+        })
+    }
+
     pub fn cancel(&self, token: &str) -> Result<bool, String> {
         let active = self
             .active
@@ -52,7 +65,7 @@ impl OperationsState {
         }
     }
 
-    pub fn mutation_guard(&self) -> Result<MutexGuard<'_, ()>, String> {
+    pub fn mutation_guard(&self) -> Result<MutationGuard<'_>, String> {
         let guard = self
             .mutation
             .lock()
@@ -60,7 +73,14 @@ impl OperationsState {
         if self.closing.load(Ordering::Acquire) {
             return Err("The project window is closing.".to_string());
         }
-        Ok(guard)
+        let shared = self
+            .shared_mutation
+            .lock()
+            .map_err(|_| "The shared repository mutation lock is unavailable.".to_string())?;
+        Ok(MutationGuard {
+            _shared: shared,
+            _local: guard,
+        })
     }
 
     pub fn prepare_close(&self) -> bool {
@@ -270,10 +290,12 @@ pub async fn execute_operation(
     on_progress: Channel<OperationProgress>,
 ) -> Result<OperationResult, String> {
     let project = crate::project_windows::resolve(&window)?;
+    let app = window.app_handle().clone();
     let progress: Progress = Arc::new(move |message| {
         let _ = on_progress.send(OperationProgress { message });
     });
-    tauri::async_runtime::spawn_blocking(move || {
+    let changed_project = Arc::clone(&project);
+    let result = tauri::async_runtime::spawn_blocking(move || {
         project.operations.execute_with_files(
             &project.repository,
             &token,
@@ -283,7 +305,9 @@ pub async fn execute_operation(
         )
     })
     .await
-    .map_err(|error| format!("Operation worker failed: {error}"))?
+    .map_err(|error| format!("Operation worker failed: {error}"));
+    let _ = crate::project_windows::repository_changed(&app, &changed_project.repository);
+    result?
 }
 
 #[tauri::command]
@@ -327,6 +351,30 @@ mod tests {
             Some(("first".into(), Arc::new(runner::Cancellation::default())));
         assert!(!second.cancel("first").unwrap());
         drop(first_mutation);
+    }
+
+    #[test]
+    fn linked_worktree_closing_and_cancellation_stay_local() {
+        let shared_mutation = Arc::new(Mutex::new(()));
+        let first = OperationsState {
+            shared_mutation: Arc::clone(&shared_mutation),
+            ..OperationsState::default()
+        };
+        let second = OperationsState {
+            shared_mutation,
+            ..OperationsState::default()
+        };
+        let first_mutation = first.mutation_guard().unwrap();
+        assert!(second.shared_mutation.try_lock().is_err());
+        assert!(!first.prepare_close());
+        assert!(second.prepare_close());
+        *first.active.lock().unwrap() =
+            Some(("first".into(), Arc::new(runner::Cancellation::default())));
+        assert!(!second.cancel("first").unwrap());
+        drop(first_mutation);
+        assert!(second.mutation_guard().is_err());
+        second.cancel_close();
+        assert!(second.mutation_guard().is_ok());
     }
 
     #[test]

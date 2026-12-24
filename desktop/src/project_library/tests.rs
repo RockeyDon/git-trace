@@ -220,3 +220,147 @@ fn invalid_destination_prevents_repository_initialization() {
         .is_err());
     assert!(!directory.join(".git").exists());
 }
+
+#[test]
+fn adding_linked_worktree_imports_siblings_and_preserves_existing_entries() {
+    let fixture = Fixture::new();
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new("/usr/bin/git")
+            .current_dir(&fixture.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(&["init", "--quiet", "--initial-branch=main", "main"]);
+    run(&[
+        "-C",
+        "main",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "initial",
+    ]);
+    run(&[
+        "-C",
+        "main",
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "fix",
+        "../linked",
+    ]);
+    let state = fixture.state();
+    let library = state
+        .add_project(None, Some("临时修复".into()), &fixture.0.join("linked"))
+        .unwrap();
+    assert_eq!(library.entries.len(), 2);
+    let linked = library
+        .entries
+        .iter()
+        .find(|entry| entry.name == "临时修复")
+        .unwrap();
+    let linked_id = linked.id.clone();
+    let original_main = library
+        .entries
+        .iter()
+        .find(|entry| entry.name == "main")
+        .unwrap()
+        .id
+        .clone();
+    let folder = state
+        .create_folder(None, "归档".into())
+        .unwrap()
+        .entries
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    let position = Position { column: 5, row: 7 };
+    state
+        .move_entry(&original_main, Some(folder.clone()), Some(position))
+        .unwrap();
+    state.rename(&original_main, "保留名称".into()).unwrap();
+    run(&[
+        "-C", "main", "worktree", "add", "--quiet", "-b", "feature", "../extra",
+    ]);
+    assert!(state
+        .add_project(None, None, &fixture.0.join("linked"))
+        .unwrap_err()
+        .contains(&linked_id));
+    let library = state.load().unwrap();
+    assert_eq!(library.entries.len(), 4);
+    let main = library
+        .entries
+        .iter()
+        .find(|entry| entry.id == original_main)
+        .unwrap();
+    assert_eq!(main.name, "保留名称");
+    assert_eq!(main.position, position);
+    assert_eq!(main.parent_id, Some(folder));
+    assert!(library
+        .entries
+        .iter()
+        .any(|entry| entry.name == "extra" && entry.parent_id.is_none()));
+    assert_eq!(fixture.state().load().unwrap().entries.len(), 4);
+}
+
+#[test]
+fn registration_resolves_long_case_insensitive_names_and_preserves_existing_id() {
+    let fixture = Fixture::new();
+    let state = fixture.state();
+    let name = "a".repeat(255);
+    state.create_folder(None, name.to_uppercase()).unwrap();
+    let (library, id) = state
+        .register_worktrees(None, "/example/main", name, vec!["/example/linked".into()])
+        .unwrap();
+    assert_eq!(library.entries.len(), 3);
+    assert!(library.entries[1].name.ends_with(" (2)"));
+    assert!(library.entries[1].name.encode_utf16().count() <= 255);
+    let (same, same_id) = state
+        .register_worktrees(None, "/example/main", "different".into(), Vec::new())
+        .unwrap();
+    assert_eq!(id, same_id);
+    assert_eq!(same.entries[1].name, library.entries[1].name);
+}
+
+#[test]
+fn directory_inspection_is_read_only_and_resolves_existing_repository_identity() {
+    let fixture = Fixture::new();
+    let directory = fixture.0.join("plain");
+    fs::create_dir(&directory).unwrap();
+    let state = fixture.state();
+    let inspection = inspect_project(&state, &directory).unwrap();
+    assert!(!inspection.is_repository);
+    assert_eq!(inspection.name, "plain");
+    assert!(inspection.existing_id.is_none());
+    assert!(!directory.join(".git").exists());
+    assert!(state.load().unwrap().entries.is_empty());
+    let library = state.add_project(None, None, &directory).unwrap();
+    let child = directory.join("nested");
+    fs::create_dir(&child).unwrap();
+    let inspection = inspect_project(&state, &child).unwrap();
+    assert!(inspection.is_repository);
+    assert_eq!(
+        inspection.path,
+        directory.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        inspection.existing_id.as_deref(),
+        Some(library.entries[0].id.as_str())
+    );
+    let before = fs::read(&state.path).unwrap();
+    assert!(inspect_project(&state, &directory.join(".git")).is_err());
+    assert!(inspect_project(&state, &fixture.0.join("missing")).is_err());
+    assert_eq!(fs::read(&state.path).unwrap(), before);
+}

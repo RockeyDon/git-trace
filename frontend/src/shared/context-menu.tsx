@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { listenOutsideInteraction, registerFloatingPanel, withinFloatingBoundary } from './outside-interaction';
 import './context-menu.css';
 
 export type ContextMenuEntry<T extends string> = { action: T; label: string; disabled?: boolean; danger?: boolean };
@@ -19,40 +20,24 @@ export function ContextMenu<T extends string>({x, y, label, trigger, items, onCh
     place();
     (element.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? element).focus({ preventScroll: true });
     window.addEventListener('resize', place);
-    // Do not use click alone: selection drags may deliver a synthesized click outside the menu.
-    let pointer: number | null = null;
-    let endedOutside = false;
-    const inside = (event: Event) => {
-      const path = event.composedPath();
-      return path.includes(element) || Boolean(trigger && path.includes(trigger));
+    const releasePanel = registerFloatingPanel(element, trigger ?? null);
+    const releaseOutside = listenOutsideInteraction(() => [element], () => close.current());
+    const dismiss = () => close.current();
+    const hidden = () => { if (document.visibilityState === "hidden") dismiss(); };
+    const scroll = (event: Event) => {
+      if (event.target instanceof Node && withinFloatingBoundary(event.target, [element])) return;
+      dismiss();
     };
-    const down = (event: PointerEvent) => {
-      if (event.button !== 0 || !event.isPrimary) return;
-      pointer = inside(event) ? null : event.pointerId;
-      endedOutside = false;
-    };
-    const up = (event: PointerEvent) => {
-      if (event.button !== 0 || event.pointerId !== pointer) return;
-      const hit = document.elementFromPoint(event.clientX, event.clientY);
-      endedOutside = hit ? !element.contains(hit) && !trigger?.contains(hit) : !inside(event);
-    };
-    const reset = () => { pointer = null; endedOutside = false; };
-    const click = (event: MouseEvent) => {
-      const outside = event.button === 0 && event.detail > 0 && endedOutside && !inside(event);
-      reset();
-      if (outside) close.current();
-    };
-    const cancel = (event: PointerEvent) => { if (event.pointerId === pointer) reset(); };
-    document.addEventListener('pointerdown', down, true);
-    document.addEventListener('pointerup', up, true);
-    document.addEventListener('pointercancel', cancel, true);
-    document.addEventListener('click', click, true);
+    window.addEventListener("blur", dismiss);
+    document.addEventListener("visibilitychange", hidden);
+    document.addEventListener("scroll", scroll, true);
     return () => {
-      window.removeEventListener('resize', place);
-      document.removeEventListener('pointerdown', down, true);
-      document.removeEventListener('pointerup', up, true);
-      document.removeEventListener('pointercancel', cancel, true);
-      document.removeEventListener('click', click, true);
+      releaseOutside();
+      releasePanel();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("blur", dismiss);
+      document.removeEventListener("visibilitychange", hidden);
+      document.removeEventListener("scroll", scroll, true);
     };
   }, [trigger, x, y]);
   return createPortal(<div ref={panel} role="menu" aria-label={label} tabIndex={-1} className="context-menu" onKeyDown={event => {

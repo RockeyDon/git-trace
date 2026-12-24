@@ -64,3 +64,18 @@
 - **入口**: `src/app/window-entry.tsx` 的 `App`
 - **描述**: 按后端窗口上下文挂载浏览器或项目工作台，接收项目更名和执行中关闭提示。
 - **更新**: 2026-12-23
+
+### Worktree 管理
+- **入口**: `src/features/project-browser/worktree-dialog.tsx` 与 `worktree.ts`
+- **描述**: 按分支、位置和名称创建 worktree，显示删除检查与重试，平铺管理独立条目。
+- **更新**: 2026-12-24
+
+### 项目添加表单
+- **入口**: `src/features/project-browser/project-dialog.tsx` 与 `project.ts`
+- **描述**: 先选目录并只读识别 Git 状态，再填写名称提交添加或初始化，保留输入并隔离过期请求。
+- **更新**: 2026-12-24
+
+### 浮层交互边界
+- **入口**: `src/shared/outside-interaction.ts`、`context-menu.tsx` 与 `repository-operations/form-controls.tsx`
+- **描述**: 统一点外按下、松开及点击判断，关联 Portal 所属关系，处理菜单和下拉框焦点、关闭与搜索。
+- **更新**: 2026-12-24

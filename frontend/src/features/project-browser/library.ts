@@ -47,9 +47,8 @@ export function validateLibrary(value: unknown): Library {
 }
 
 export async function loadLibrary(): Promise<Library> { return validateLibrary(await invoke('library_load')); }
-export async function mutateLibrary(command: string, args: Record<string, unknown>): Promise<Library | null> {
+export async function mutateLibrary(command: string, args: Record<string, unknown>): Promise<Library> {
   const value: unknown = await invoke(command, args);
-  if (command === 'library_add_project' && value === null) return null;
   return validateLibrary(value);
 }
 export async function openProject(id: string): Promise<void> { await invoke('project_open', { id }); }

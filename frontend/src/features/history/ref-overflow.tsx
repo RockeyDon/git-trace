@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../shared/icons';
+import { listenOutsideInteraction, registerFloatingPanel, withinFloatingBoundary } from '../../shared/outside-interaction';
 import { menuItems, useRepositoryOperations, type Target } from '../repository-operations';
 import type { RepositoryRef } from './history';
 import { shortRef } from './format';
@@ -88,38 +89,14 @@ function ReferencePopover(props: { refItem: RepositoryRef } | { refs: Repository
     if (!open || !trigger || !panel) return;
     panel.focus({ preventScroll: true });
 
-    let startedOutside: number | null = null;
-    let endedOutside: number | null = null;
-    const isInside = (target: Node | null) => target !== null && (trigger.contains(target) || panel.contains(target));
-
-    const onPointerDown = (event: PointerEvent) => {
-      if (!event.isPrimary) return;
-      const path = event.composedPath();
-      startedOutside = event.button === 0 && !path.includes(trigger) && !path.includes(panel) ? event.pointerId : null;
-      endedOutside = null;
-    };
-
-    const onPointerUp = (event: PointerEvent) => {
-      if (startedOutside !== event.pointerId) return;
-      // Pointer capture can retarget pointerup; hit-test the physical release point instead.
-      if (event.button === 0 && !isInside(document.elementFromPoint(event.clientX, event.clientY))) endedOutside = event.pointerId;
-      startedOutside = null;
-    };
-
-    const onPointerCancel = (event: PointerEvent) => {
-      if (startedOutside === event.pointerId) startedOutside = null;
-      if (endedOutside === event.pointerId) endedOutside = null;
-    };
-
-    const onClick = (event: MouseEvent) => {
-      if (!event.isTrusted || event.button !== 0 || event.detail === 0) return;
-      const samePointer = !('pointerId' in event) || event.pointerId === endedOutside;
-      if (endedOutside !== null && samePointer) setOpen(false);
-      endedOutside = null;
-    };
+    const isInside = (target: Node | null) => withinFloatingBoundary(target, [trigger, panel]);
+    const unregister = registerFloatingPanel(panel, trigger);
+    const outside = listenOutsideInteraction(() => [trigger, panel], () => setOpen(false));
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const focused = document.activeElement;
+      if (focused && isInside(focused) && !panel.contains(focused) && !trigger.contains(focused)) return;
       if (isInside(document.activeElement) || document.activeElement === document.body) {
         event.preventDefault();
         trigger.focus({ preventScroll: true });
@@ -127,16 +104,9 @@ function ReferencePopover(props: { refItem: RepositoryRef } | { refs: Repository
       setOpen(false);
     };
 
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('pointerup', onPointerUp, true);
-    document.addEventListener('pointercancel', onPointerCancel, true);
-    document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('pointerup', onPointerUp, true);
-      document.removeEventListener('pointercancel', onPointerCancel, true);
-      document.removeEventListener('click', onClick, true);
+      outside(); unregister();
       document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open]);

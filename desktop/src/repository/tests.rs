@@ -42,6 +42,9 @@ fn initializes_empty_directory_and_normalizes_root() {
     let repository = Repository::discover_or_init(&nested).unwrap();
     assert_eq!(repository.root, nested.canonicalize().unwrap());
     assert!(nested.join(".git").is_dir());
+    let branch = git(&nested, &["symbolic-ref", "--short", "HEAD"]);
+    assert!(branch.status.success());
+    assert_eq!(branch.stdout.trim_ascii(), b"main");
     assert_eq!(Repository::discover(&nested).unwrap().root, repository.root);
 }
 

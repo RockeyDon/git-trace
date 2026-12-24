@@ -1,12 +1,16 @@
 .project-browser { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--library-canvas); }
 .project-browser-toolbar { display: flex; align-items: center; gap: 10px; flex: none; min-height: 46px; padding: 7px 16px; }
 .project-browser-toolbar { border-bottom: 1px solid var(--line); background: var(--panel-header); }
-.project-breadcrumbs { display: flex; align-items: center; flex: 1; min-width: 0; overflow: auto; }
-.project-breadcrumbs > span { display: inline-flex; align-items: center; flex: none; gap: 4px; }
-.project-breadcrumbs .icon { width: 13px; height: 13px; color: var(--muted); }
-.project-breadcrumbs button { border: 1px solid transparent; border-radius: 4px; padding: 4px 7px; color: var(--soft-text); background: transparent; }
+.project-breadcrumbs { display: flex; align-items: center; flex: 1; min-width: 0; min-height: 30px; overflow: auto; }
+.project-breadcrumbs { padding: 2px 7px; border: 1px solid var(--frame-line); border-radius: 5px; background: var(--canvas); }
+.project-breadcrumbs > span { display: inline-flex; align-items: center; flex: none; gap: 2px; }
+.project-breadcrumbs .icon { width: 12px; height: 12px; color: var(--muted); }
+.project-breadcrumbs .project-path-icon { padding: 0 5px 0 1px; }
+.project-breadcrumbs .project-path-icon .icon { width: 16px; height: 16px; }
+.project-breadcrumbs button { border: 1px solid transparent; border-radius: 3px; padding: 3px 6px; color: var(--muted); background: transparent; }
 .project-breadcrumbs button { font: inherit; cursor: pointer; white-space: nowrap; }
 .project-breadcrumbs button:hover { background: var(--hover); }
+.project-breadcrumbs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
 .project-breadcrumbs button[aria-current='page'] { color: var(--fg); font-weight: var(--font-weight-semibold); }
 .project-browser-actions { display: flex; align-items: center; flex: none; gap: 5px; margin-left: auto; }
 .project-browser-grid { position: relative; display: grid; grid-auto-columns: 120px; grid-auto-rows: 120px; }
@@ -32,6 +36,31 @@
 .project-browser-error button { flex: none; border: 1px solid var(--error-border); background: var(--canvas); color: var(--error-fg); }
 .project-browser-error button { border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
 .library-dialog-target { margin-top: 7px; color: var(--muted); }
+.project-tile[data-kind='project'] { gap: 3px; padding-block: 6px; }
+.project-tile[data-kind='project'] .project-tile-name { flex-shrink: 0; max-width: 100%; }
+.project-tile-status { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--font-size-small); }
+.project-tile-status[data-error] { color: var(--error-fg); }
+.worktree-fields { display: grid; gap: 12px; padding: 0; margin: 0; min-width: 0; border: 0; }
+.worktree-path-field { display: flex; gap: 6px; min-width: 0; }
+.project-dialog, .worktree-dialog { width: min(560px, calc(100vw - 32px)); }
+.project-dialog .operation-dialog-content, .worktree-dialog .operation-dialog-content { min-height: 230px; }
+.project-path-field { display: flex; gap: 8px; min-width: 0; }
+.project-path-field .operation-button, .worktree-path-field .operation-button { flex: none; }
+.project-inspection { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.project-field-error { margin: 0; color: var(--error-fg); overflow-wrap: anywhere; }
+.worktree-branch-mode { display: flex; padding: 3px; gap: 3px; border: 1px solid var(--frame-line); border-radius: 6px; background: var(--panel-header); }
+.worktree-branch-mode button { flex: 1; padding: 6px 10px; border: 1px solid transparent; border-radius: 4px; color: var(--muted); background: transparent; font: inherit; }
+.worktree-branch-mode button { cursor: pointer; }
+.worktree-branch-mode button[aria-pressed=true] { border-color: var(--selected-line); color: var(--selected-text); background: var(--selected); }
+.worktree-branch-mode button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.worktree-path-preview { min-width: 0; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.worktree-removal-summary { display: grid; gap: 6px; margin: 0; }
+.worktree-removal-summary > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; }
+.worktree-removal-summary dt { color: var(--muted); }
+.worktree-removal-summary dd { margin: 0; overflow-wrap: anywhere; }
+.project-dialog .operation-actions, .worktree-dialog .operation-actions, .library-dialog .operation-actions {
+  position: sticky; bottom: -18px; z-index: 2; padding-bottom: 8px; background: var(--canvas);
+}
 @media (max-width: 540px) {
   .project-browser-toolbar { padding-inline: 8px; gap: 4px; }
 }

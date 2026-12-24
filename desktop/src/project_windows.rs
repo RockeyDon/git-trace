@@ -150,6 +150,71 @@ fn discover_saved_project(path: &std::path::Path) -> Result<Repository, String> 
     Ok(repository)
 }
 
+pub(crate) fn repository_changed(
+    app: &tauri::AppHandle,
+    repository: &Repository,
+) -> Result<(), String> {
+    let common = crate::repository_locks::common_directory(repository)?;
+    let shared = crate::repository_locks::for_repository(repository)?;
+    let registry = app.state::<ProjectWindows>();
+    let windows = registry
+        .windows
+        .lock()
+        .map_err(|_| "项目窗口状态不可用。")?;
+    for (label, entry) in windows.iter() {
+        let candidate = crate::repository_locks::for_repository(&entry.runtime.repository);
+        if candidate
+            .as_ref()
+            .is_ok_and(|candidate| Arc::ptr_eq(candidate, &shared))
+        {
+            app.emit_to(label, "repository-shared-changed", ())
+                .map_err(|error| {
+                    format!("仓库已更新，窗口通知失败（{}）：{error}", common.display())
+                })?;
+        }
+    }
+    app.emit_to("main", "project-library-changed", ())
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn close_worktree(app: &tauri::AppHandle, path: &std::path::Path) -> Result<(), String> {
+    let registry = app.state::<ProjectWindows>();
+    let mut windows = registry
+        .windows
+        .lock()
+        .map_err(|_| "项目窗口状态不可用。")?;
+    let label = windows
+        .iter()
+        .find(|(_, entry)| entry.runtime.repository.root == path)
+        .map(|(label, _)| label.clone());
+    let Some(label) = label else {
+        return Ok(());
+    };
+    let entry = windows.get(&label).ok_or("项目窗口已关闭。")?;
+    if !entry.runtime.operations.prepare_close() {
+        return Err("Git 操作正在执行，请等待完成后再删除 worktree。".into());
+    }
+    entry.runtime.commands.shutdown();
+    let window = app.get_webview_window(&label);
+    drop(windows);
+    if let Some(window) = window {
+        if let Err(error) = window.destroy() {
+            if let Ok(windows) = registry.windows.lock() {
+                if let Some(entry) = windows.get(&label) {
+                    entry.runtime.operations.cancel_close();
+                }
+            }
+            return Err(format!("无法关闭 worktree 窗口：{error}"));
+        }
+    }
+    windows = registry
+        .windows
+        .lock()
+        .map_err(|_| "项目窗口状态不可用。")?;
+    windows.remove(&label);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn window_context(window: WebviewWindow) -> Result<WindowContext, String> {
     if window.label() == "main" {
@@ -167,12 +232,20 @@ pub fn window_context(window: WebviewWindow) -> Result<WindowContext, String> {
 
 #[tauri::command]
 pub async fn project_open(window: WebviewWindow, id: String) -> Result<WindowContext, String> {
+    tauri::async_runtime::spawn_blocking(move || open_project_window(window, id))
+        .await
+        .map_err(|error| format!("Project worker failed: {error}"))?
+}
+
+fn open_project_window(window: WebviewWindow, id: String) -> Result<WindowContext, String> {
     let app = window.app_handle().clone();
     let project = app.state::<LibraryState>().get_project(&id)?;
     let path = PathBuf::from(&project.path);
-    let repository = tauri::async_runtime::spawn_blocking(move || discover_saved_project(&path))
-        .await
-        .map_err(|error| format!("Project worker failed: {error}"))??;
+    let repository = discover_saved_project(&path)?;
+    let shared = crate::repository_locks::for_repository(&repository)?;
+    let _opening = shared.lock().map_err(|_| "仓库操作锁不可用。")?;
+    let repository = discover_saved_project(&repository.root)?;
+    let operations = OperationsState::for_repository(&repository)?;
     let state = app.state::<ProjectWindows>();
     let mut windows = state
         .windows
@@ -208,7 +281,7 @@ pub async fn project_open(window: WebviewWindow, id: String) -> Result<WindowCon
         runtime: Arc::new(ProjectRuntime {
             repository,
             files: FileStatusState::default(),
-            operations: OperationsState::default(),
+            operations,
             commands: CommandsState::default(),
         }),
     };
@@ -253,7 +326,7 @@ pub fn show_project_browser(app: tauri::AppHandle) -> Result<(), String> {
     let window = match app.get_webview_window("main") {
         Some(window) => window,
         None => WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
-            .title("项目浏览器 — GitTrace")
+            .title("GitTrace")
             .inner_size(1000.0, 720.0)
             .min_inner_size(720.0, 480.0)
             .disable_drag_drop_handler()

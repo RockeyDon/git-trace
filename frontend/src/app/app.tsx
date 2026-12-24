@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { CSSProperties, ReactNode } from 'react';
 import { HistoryWorkspace, useHistoryWorkspace } from '../features/history';
 import { FileStatusPanel } from '../features/file-status/file-status-panel';
@@ -14,6 +15,15 @@ import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeight
 import './dock.css';
 
 export function ProjectWorkspace({ project }: { project: { id: string; name: string; path: string } }) {
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen('repository-shared-changed', () => repositoryChanged()).then(stop => {
+      if (active) unlisten = stop;
+      else stop();
+    }).catch(error => console.error('Could not listen for shared repository changes', error));
+    return () => { active = false; unlisten?.(); };
+  }, []);
   const openFile = (target: Target) => invoke<void>('open_worktree_file', { snapshotId: target.snapshotId, entryId: target.entryId });
   return <RepositoryOperationsProvider repository={project.path} onRefresh={repositoryChanged} onOpenFile={openFile}>
     <Workspace projectName={project.name} />

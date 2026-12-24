@@ -1,11 +1,15 @@
 mod commands;
+mod directory_picker;
 mod file_status;
 mod history;
 mod operations;
 mod project_library;
 mod project_windows;
 mod repository;
+mod repository_locks;
 mod sidebar;
+mod worktree_commands;
+mod worktrees;
 
 use file_status::FileStatus;
 use history::{CommitDetail, Cursor, History, HistoryFilter, HistoryLocation};
@@ -157,6 +161,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(ProjectWindows::default())
+        .manage(directory_picker::DirectoryPickerState::default())
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("projects.json");
             app.manage(project_library::LibraryState::new(path));
@@ -206,9 +211,17 @@ fn main() {
             project_library::library_load,
             project_library::library_create_folder,
             project_library::library_add_project,
+            project_library::library_pick_directory,
+            project_library::library_inspect_project,
             project_library::library_rename,
             project_library::library_delete,
             project_library::library_move,
+            worktree_commands::worktree_context,
+            worktree_commands::worktree_statuses,
+            worktree_commands::worktree_create,
+            worktree_commands::worktree_remove_context,
+            worktree_commands::worktree_remove,
+            worktree_commands::worktree_pick_directory,
             load_history,
             locate_history,
             open_repository_directory,

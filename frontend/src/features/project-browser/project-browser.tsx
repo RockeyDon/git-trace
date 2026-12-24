@@ -8,9 +8,12 @@ import { LibraryDialog, type LibraryDialogState } from './library-dialog';
 import { ancestors, canMove, childEntries, descendantCounts, firstEmptyPosition, loadLibrary, mutateLibrary, openProject,
   type Library, type LibraryEntry, type LibraryPosition } from './library';
 import { LibraryIcon } from './library-icon';
+import { WorktreeDialog, type WorktreeDialogState } from './worktree-dialog';
+import { loadWorktreeStatuses, type WorktreeStatus } from './worktree';
+import { ProjectDialog } from './project-dialog';
 import './project-browser.css';
 
-type Action = 'create' | 'add' | 'open' | 'rename' | 'delete';
+type Action = 'create' | 'add' | 'open' | 'rename' | 'delete' | 'worktree-create' | 'worktree-remove';
 type Menu = { x: number; y: number; entry?: LibraryEntry; trigger: HTMLElement };
 type DropTarget = { parentId: string | null; position?: LibraryPosition; entryId?: string };
 const dragType = 'application/x-gittrace-library-entry';
@@ -24,6 +27,9 @@ export function ProjectBrowser() {
   const [error, setError] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<LibraryDialogState | null>(null);
+  const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogState | null>(null);
+  const [projectDialog, setProjectDialog] = useState<{ parentId: string | null; sourceId: string | null } | null>(null);
+  const [statuses, setStatuses] = useState<Record<string, WorktreeStatus>>({});
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | undefined>(undefined);
   const grid = useRef<HTMLDivElement>(null);
@@ -32,6 +38,37 @@ export function ProjectBrowser() {
   const inFlight = useRef(false);
   const dragging = useRef<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const statusRequest = useRef(0);
+  const restoreTarget = useRef<HTMLElement | null>(null);
+
+  function focusTile(id?: string) {
+    requestAnimationFrame(() => {
+      const target = id ? Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[data-entry-id]') ?? [])
+        .find(element => element.dataset.entryId === id) : restoreTarget.current;
+      if (target?.isConnected) target.focus({ preventScroll: true });
+      else grid.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function commit(result: Library, entryId?: string) {
+    request.current++; setLibrary(result); void refreshStatuses(result); setError(null);
+    const entry = result.entries.find(item => item.id === entryId);
+    if (entry) { setParentId(entry.parentId); setSelected(entry.id); setFocusId(entry.id); }
+    else { setSelected(null); setFocusId(null); }
+    focusTile(entry?.id);
+  }
+
+  const refreshStatuses = useCallback(async (result: Library) => {
+    const generation = ++statusRequest.current;
+    const ids = result.entries.filter(entry => entry.kind === 'project').map(entry => entry.id);
+    try {
+      const values = ids.length ? await loadWorktreeStatuses(ids) : [];
+      if (mounted.current && generation === statusRequest.current) setStatuses(Object.fromEntries(values.map(value => [value.id, value])));
+    } catch (cause) {
+      if (mounted.current && generation === statusRequest.current) setStatuses(Object.fromEntries(ids.map(id => [id,
+        { id, branch: null, linked: false, error: message(cause) }])));
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     const generation = ++request.current;
@@ -39,11 +76,12 @@ export function ProjectBrowser() {
       const result = await loadLibrary();
       if (!mounted.current || generation !== request.current) return;
       setLibrary(result);
+      void refreshStatuses(result);
       setParentId(current => current && !result.entries.some(entry => entry.id === current && entry.kind === 'folder') ? null : current);
       setSelected(current => current && !result.entries.some(entry => entry.id === current) ? null : current);
       setError(null);
     } catch (cause) { if (mounted.current && generation === request.current) setError(message(cause)); }
-  }, []);
+  }, [refreshStatuses]);
 
   useEffect(() => {
     mounted.current = true;
@@ -55,7 +93,11 @@ export function ProjectBrowser() {
     }).catch(cause => { if (mounted.current) setError(message(cause)); });
     const changed = () => void refresh();
     window.addEventListener('project-library-changed', changed);
-    return () => { mounted.current = false; request.current++; unlisten?.(); window.removeEventListener('project-library-changed', changed); };
+    window.addEventListener('focus', changed);
+    return () => {
+      mounted.current = false; request.current++; statusRequest.current++; unlisten?.();
+      window.removeEventListener('project-library-changed', changed); window.removeEventListener('focus', changed);
+    };
   }, [refresh]);
 
   const entries = library ? childEntries(library, parentId) : [];
@@ -78,10 +120,16 @@ export function ProjectBrowser() {
       if (!mounted.current) return;
       if (result) {
         setLibrary(result);
+        void refreshStatuses(result);
         setSelected(id => result.entries.some(entry => entry.id === id) ? id : null);
         setParentId(id => id && !result.entries.some(entry => entry.id === id && entry.kind === 'folder') ? null : id);
       }
-      if (closeDialog) setDialog(null);
+      if (closeDialog) {
+        const id = command === 'library_create_folder' ? result?.entries.find(entry => !library?.entries.some(old => old.id === entry.id))?.id
+          : command === 'library_rename' ? args.id as string : undefined;
+        setDialog(null);
+        if (result) commit(result, id);
+      }
     } catch (cause) {
       if (!mounted.current) return;
       const duplicate = command === 'library_add_project' && /^PROJECT_ALREADY_ADDED:([^:]+):([\s\S]*)$/.exec(message(cause));
@@ -110,11 +158,17 @@ export function ProjectBrowser() {
   }
 
   function choose(action: Action, entry = menu?.entry) {
+    restoreTarget.current = menu?.trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const source = entry?.kind === 'project' ? entry : selectedEntry?.kind === 'project' ? selectedEntry : undefined;
     setMenu(null);
     if (busy) return;
     if (action === 'open' && entry) { void open(entry); return; }
+    if ((action === 'worktree-create' || action === 'worktree-remove') && entry?.kind === 'project') {
+      setWorktreeDialog({ kind: action, entry }); return;
+    }
     setDialogError(null);
-    if (action === 'create' || action === 'add') setDialog({ kind: action });
+    if (action === 'add') setProjectDialog({ parentId, sourceId: source?.id ?? null });
+    else if (action === 'create') setDialog({ kind: action });
     else if (entry && (action === 'rename' || action === 'delete')) setDialog({ kind: action, entry });
   }
 
@@ -154,7 +208,7 @@ export function ProjectBrowser() {
   }
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (dialog || menu || busy) return;
+    if (dialog || projectDialog || worktreeDialog || menu || busy) return;
     const index = entries.findIndex(entry => entry.id === (focusId ?? selected));
     if (event.key === 'Enter' && selectedEntry) { event.preventDefault(); void open(selectedEntry); return; }
     if (event.key === 'F2' && selectedEntry) { event.preventDefault(); choose('rename', selectedEntry); return; }
@@ -203,8 +257,11 @@ export function ProjectBrowser() {
 
   const menuItems: ContextMenuEntry<Action>[] = menu?.entry ? [
     { action: 'open', label: '打开', disabled: busy },
+    ...(menu.entry.kind === 'project' ? [{ action: 'worktree-create' as const, label: '创建 worktree', disabled: busy }] : []),
     { action: 'rename', label: '重命名', disabled: busy },
-    { action: 'delete', label: '删除', danger: true, disabled: busy },
+    { action: 'delete', label: menu.entry.kind === 'folder' ? '移除文件夹' : '从项目列表移除', danger: true, disabled: busy },
+    ...(menu.entry.kind === 'project' && statuses[menu.entry.id]?.linked
+      ? [{ action: 'worktree-remove' as const, label: '删除 worktree', danger: true, disabled: busy }] : []),
   ] : [{ action: 'create', label: '新建文件夹', disabled: busy }, { action: 'add', label: '新建项目', disabled: busy }];
 
   const previewPosition = dropTarget?.parentId === parentId ? dropTarget.position : undefined;
@@ -212,7 +269,8 @@ export function ProjectBrowser() {
   const gridRows = Math.max(1, ...entries.map(entry => entry.position.row + 1), (previewPosition?.row ?? 0) + 1);
   return <main className="project-browser" aria-label="项目库">
     <header className="project-browser-toolbar">
-      <nav className="project-breadcrumbs" aria-label="当前位置">
+      <nav className="project-breadcrumbs" aria-label="当前位置" title={['项目', ...breadcrumbs.map(entry => entry.name)].join(' / ')}>
+        <span className="project-path-icon"><Icon name="folder" /></span>
         {[{ id: null, name: '项目' }, ...breadcrumbs].map((entry, index) => <span key={entry.id ?? 'root'}>
           {index > 0 && <Icon name="chevronRight" />}
           <button type="button" aria-current={entry.id === parentId ? 'page' : undefined} onClick={() => navigate(entry.id)}
@@ -251,8 +309,10 @@ export function ProjectBrowser() {
         style={{ gridColumn: dropTarget.position.column + 1, gridRow: dropTarget.position.row + 1 }} aria-hidden="true" />}
       {entries.map((entry, index) => <div key={entry.id} role="row" className="project-tile-row"
         style={{ gridColumn: entry.position.column + 1, gridRow: entry.position.row + 1 }}><div role="gridcell">
-        <button type="button" className="project-tile" data-entry-index={index} data-kind={entry.kind} aria-pressed={selected === entry.id}
-          data-drop={dropTarget?.entryId === entry.id || undefined} title={entry.kind === 'project' ? `${entry.name}\n${entry.path}` : entry.name}
+        <button type="button" className="project-tile" data-entry-index={index} data-entry-id={entry.id} data-kind={entry.kind} aria-pressed={selected === entry.id}
+          data-drop={dropTarget?.entryId === entry.id || undefined} title={entry.kind === 'project'
+            ? [entry.name, entry.path, statuses[entry.id]?.branch, statuses[entry.id]?.linked ? '关联 worktree' : '', statuses[entry.id]?.error]
+              .filter(Boolean).join('\n') : entry.name}
           tabIndex={focusId === entry.id || (!focusId && index === 0) ? 0 : -1} draggable={!busy}
           onClick={event => { event.stopPropagation(); setSelected(entry.id); setFocusId(entry.id); }}
           onDoubleClick={event => { event.stopPropagation(); void open(entry); }} onContextMenu={event => showMenu(event, entry)}
@@ -265,6 +325,8 @@ export function ProjectBrowser() {
             { parentId: entry.id, position: firstEmptyPosition(library, entry.id), entryId: entry.id });
             else { event.stopPropagation(); setDropTarget(undefined); } }}>
           <LibraryIcon kind={entry.kind} /><span className="project-tile-name">{entry.name}</span>
+          {entry.kind === 'project' && statuses[entry.id] && <span className="project-tile-status" data-error={!!statuses[entry.id].error || undefined}>
+            {statuses[entry.id].error ? '无法读取仓库' : `${statuses[entry.id].linked ? 'worktree · ' : ''}${statuses[entry.id].branch ?? '尚无提交'}`}</span>}
         </button>
       </div></div>)}
     </div>
@@ -272,9 +334,20 @@ export function ProjectBrowser() {
       items={menuItems} onChoose={choose} onClose={restore => { setMenu(null); if (restore) menu.trigger.focus(); }} />}
     {dialog && <LibraryDialog key={`${dialog.kind}-${dialog.entry?.id ?? ''}`} state={dialog} busy={busy} error={dialogError}
       counts={library && dialog.entry?.kind === 'folder' ? descendantCounts(library, dialog.entry.id) : undefined}
-      onClose={() => { if (!busy) { setDialog(null); setDialogError(null); grid.current?.focus(); } }}
+      onClose={() => { if (!busy) { setDialog(null); setDialogError(null); focusTile(); } }}
       onSubmit={name => { if (dialog.kind === 'create') void run('library_create_folder', { parentId, name }, true);
-        else if (dialog.kind === 'add') void run('library_add_project', { parentId, ...(name ? { name } : {}) }, true);
         else void run(dialog.kind === 'rename' ? 'library_rename' : 'library_delete', { id: dialog.entry!.id, ...(dialog.kind === 'rename' ? { name } : {}) }, true); }} />}
+    {projectDialog && <ProjectDialog parentId={projectDialog.parentId} sourceId={projectDialog.sourceId}
+      onClose={() => { setProjectDialog(null); focusTile(); }}
+      onCommit={(result, entryId) => { setProjectDialog(null); commit(result, entryId); }}
+      onDuplicate={(id, detail) => { void (async () => {
+        try { const result = await loadLibrary(); if (!mounted.current) return; setProjectDialog(null); commit(result, id); setError(detail); }
+        catch (cause) { if (mounted.current) setError(message(cause)); }
+      })(); }} />}
+    {worktreeDialog && <WorktreeDialog key={`${worktreeDialog.kind}-${worktreeDialog.entry.id}`} state={worktreeDialog}
+      onClose={() => { setWorktreeDialog(null); focusTile(); }}
+      onCommit={(result, entryId) => {
+        setWorktreeDialog(null); commit(result, entryId);
+      }} />}
   </main>;
 }

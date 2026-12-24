@@ -6,7 +6,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
-use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -194,6 +193,8 @@ impl LibraryState {
             validate_name(name)?;
         }
         let repository = Repository::discover_or_init(path)?;
+        let shared = crate::repository_locks::for_repository(&repository)?;
+        let _guard = shared.lock().map_err(|_| "仓库操作锁不可用。")?;
         let path = repository
             .root
             .to_str()
@@ -206,29 +207,107 @@ impl LibraryState {
                 .map(|value| value.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "项目".into())
         });
-        self.update(|library| {
-            if let Some(existing) = library
+        let discovered = crate::worktrees::list_worktrees(&repository)?;
+        let existing = library
+            .entries
+            .iter()
+            .any(|entry| entry.path.as_deref() == Some(&path));
+        let (library, _) = self.register_worktrees(
+            parent_id,
+            &path,
+            name,
+            discovered
+                .worktrees
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect(),
+        )?;
+        if existing {
+            let existing = library
                 .entries
                 .iter()
                 .find(|entry| entry.path.as_deref() == Some(&path))
-            {
-                return Err(format!(
-                    "PROJECT_ALREADY_ADDED:{}:该仓库已添加到“{}”。",
-                    existing.id,
-                    entry_location(library, existing)
-                ));
+                .ok_or("项目登记已不存在。")?;
+            return Err(format!(
+                "PROJECT_ALREADY_ADDED:{}:该仓库已添加到“{}”。",
+                existing.id,
+                entry_location(&library, existing)
+            ));
+        }
+        Ok(library)
+    }
+
+    pub(crate) fn register_worktrees(
+        &self,
+        parent_id: Option<String>,
+        selected_path: &str,
+        selected_name: String,
+        paths: Vec<String>,
+    ) -> Result<(Library, String), String> {
+        validate_name(&selected_name)?;
+        let mut selected_id = None;
+        let library = self.update(|library| {
+            validate_parent(library, parent_id.as_deref())?;
+            let ordered = std::iter::once(selected_path.to_owned()).chain(paths);
+            for path in ordered {
+                if let Some(existing) = library
+                    .entries
+                    .iter()
+                    .find(|entry| entry.path.as_deref() == Some(&path))
+                {
+                    if path == selected_path {
+                        selected_id = Some(existing.id.clone());
+                    }
+                    continue;
+                }
+                let default_name = Path::new(&path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("worktree");
+                let base = if path == selected_path {
+                    selected_name.as_str()
+                } else {
+                    default_name
+                };
+                let base = if validate_name(base).is_ok() {
+                    base
+                } else {
+                    "worktree"
+                };
+                let mut name = base.to_owned();
+                let mut suffix = 2;
+                while library.entries.iter().any(|entry| {
+                    entry.parent_id == parent_id && entry.name.to_lowercase() == name.to_lowercase()
+                }) {
+                    let ending = format!(" ({suffix})");
+                    let mut length = 0;
+                    let prefix: String = base
+                        .chars()
+                        .take_while(|character| {
+                            length += character.len_utf16();
+                            length <= 255 - ending.len()
+                        })
+                        .collect();
+                    name = format!("{prefix}{ending}");
+                    suffix += 1;
+                }
+                let position = first_empty_position(library, parent_id.as_deref(), None)?;
+                let id = Uuid::new_v4().to_string();
+                if path == selected_path {
+                    selected_id = Some(id.clone());
+                }
+                library.entries.push(Entry {
+                    id,
+                    kind: EntryKind::Project,
+                    name,
+                    parent_id: parent_id.clone(),
+                    path: Some(path),
+                    position,
+                });
             }
-            let position = first_empty_position(library, parent_id.as_deref(), None)?;
-            library.entries.push(Entry {
-                id: Uuid::new_v4().to_string(),
-                kind: EntryKind::Project,
-                name,
-                parent_id,
-                path: Some(path),
-                position,
-            });
             Ok(())
-        })
+        })?;
+        Ok((library, selected_id.ok_or("未找到已登记的 worktree。")?))
     }
 
     fn rename(&self, id: &str, name: String) -> Result<Library, String> {
@@ -243,7 +322,7 @@ impl LibraryState {
         })
     }
 
-    fn delete(&self, id: &str) -> Result<Library, String> {
+    pub(crate) fn delete(&self, id: &str) -> Result<Library, String> {
         self.update(|library| {
             if !library.entries.iter().any(|entry| entry.id == id) {
                 return Err("条目已不存在。".into());
@@ -358,7 +437,7 @@ fn first_empty_position(
     Err("无法分配空闲网格。".into())
 }
 
-fn validate_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     let invalid = name.is_empty()
         || name == "."
         || name == ".."
@@ -460,7 +539,7 @@ fn entry_location(library: &Library, entry: &Entry) -> String {
     names.join(" / ")
 }
 
-fn announce(app: &tauri::AppHandle, library: Library) -> Result<Library, String> {
+pub(crate) fn announce(app: &tauri::AppHandle, library: Library) -> Result<Library, String> {
     app.emit_to("main", "project-library-changed", ())
         .map_err(|error| format!("项目库已保存，界面通知失败：{error}"))?;
     Ok(library)
@@ -494,23 +573,90 @@ pub async fn library_add_project(
     app: tauri::AppHandle,
     parent_id: Option<String>,
     name: Option<String>,
-) -> Result<Option<Library>, String> {
+    path: String,
+) -> Result<Library, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let selected = app
-            .dialog()
-            .file()
-            .set_title("选择本地 Git 仓库目录")
-            .blocking_pick_folder();
-        let Some(selected) = selected else {
-            return Ok(None);
-        };
-        let path = selected
-            .into_path()
-            .map_err(|error| format!("无法读取所选目录：{error}"))?;
-        let library = app
+        let result = app
             .state::<LibraryState>()
-            .add_project(parent_id, name, &path)?;
-        announce(&app, library).map(Some)
+            .add_project(parent_id, name, Path::new(&path));
+        if result
+            .as_ref()
+            .is_err_and(|error| error.starts_with("PROJECT_ALREADY_ADDED:"))
+        {
+            announce(&app, app.state::<LibraryState>().load()?)?;
+        }
+        let library = result?;
+        announce(&app, library)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInspection {
+    path: String,
+    name: String,
+    is_repository: bool,
+    existing_id: Option<String>,
+}
+
+fn inspect_project(state: &LibraryState, path: &Path) -> Result<ProjectInspection, String> {
+    let (path, is_repository) = Repository::inspect_directory(path)?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("项目")
+        .to_owned();
+    let path = path
+        .to_str()
+        .ok_or("项目路径需要使用有效的 Unicode 字符。")?
+        .to_owned();
+    let existing_id = state
+        .load()?
+        .entries
+        .iter()
+        .find(|entry| entry.path.as_deref() == Some(&path))
+        .map(|entry| entry.id.clone());
+    Ok(ProjectInspection {
+        path,
+        name,
+        is_repository,
+        existing_id,
+    })
+}
+
+#[tauri::command]
+pub async fn library_inspect_project(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<ProjectInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        inspect_project(&app.state::<LibraryState>(), Path::new(&path))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn library_pick_directory(
+    window: tauri::WebviewWindow,
+    initial_path: Option<String>,
+    source_id: Option<String>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = source_id
+            .map(|id| window.state::<LibraryState>().get_project(&id))
+            .transpose()?;
+        let source = source
+            .as_ref()
+            .and_then(|record| Path::new(&record.path).parent());
+        crate::directory_picker::pick(
+            &window,
+            initial_path.as_deref().map(Path::new),
+            source,
+            "选择项目目录",
+        )
     })
     .await
     .map_err(|error| error.to_string())?

@@ -41,12 +41,12 @@ describe('repository sidebar store', () => {
   it('retains cached content while refreshing and reports refresh errors over that cache', async () => {
     const source = api();
     const store = createSidebarStore(source);
+    store.setOpen(true);
     store.toggle('local');
     await flush();
-    store.toggle('local');
     const pending = deferred<LocalBranches>();
     source.local = vi.fn(() => pending.promise);
-    store.toggle('local');
+    store.refreshExpanded();
     expect(store.getSnapshot().sections.local).toMatchObject({ loading: true, data: local('main'), error: null });
     pending.reject(new Error('unavailable'));
     await flush();
@@ -56,7 +56,7 @@ describe('repository sidebar store', () => {
     expect(store.getSnapshot().sections.local).toMatchObject({ data: local('next'), error: null });
   });
 
-  it('accepts a valid response after collapse but ignores superseded responses after reexpansion', async () => {
+  it('releases collapsed groups and ignores late responses after collapse or reexpansion', async () => {
     const source = api();
     const first = deferred<LocalBranches>();
     source.local = () => first.promise;
@@ -65,7 +65,7 @@ describe('repository sidebar store', () => {
     store.toggle('local');
     first.resolve(local('cached'));
     await flush();
-    expect(store.getSnapshot().sections.local).toMatchObject({ expanded: false, data: local('cached') });
+    expect(store.getSnapshot().sections.local).toMatchObject({ expanded: false, data: null, loading: false });
     const second = deferred<LocalBranches>();
     source.local = () => second.promise;
     store.toggle('local');
@@ -78,6 +78,34 @@ describe('repository sidebar store', () => {
     second.resolve(local('stale'));
     await flush();
     expect(store.getSnapshot().sections.local.data).toEqual(local('latest'));
+    store.toggle('local');
+    expect(store.getSnapshot().sections.local).toMatchObject({ expanded: false, data: null, loading: false });
+  });
+
+  it('releases all groups while hidden and reloads the expanded groups when reopened', async () => {
+    const source = api();
+    const store = createSidebarStore(source);
+    store.setOpen(true);
+    store.toggle('local');
+    store.toggle('tags');
+    await flush();
+    const late = deferred<LocalBranches>();
+    source.local = vi.fn(() => late.promise);
+    store.refreshExpanded();
+    store.setOpen(false);
+    expect(store.getSnapshot().sections.local).toMatchObject({ expanded: true, data: null, loading: false, error: null });
+    expect(store.getSnapshot().sections.tags).toMatchObject({ expanded: true, data: null, loading: false, error: null });
+    late.resolve(local('late'));
+    await flush();
+    expect(Object.values(store.getSnapshot().sections).every(section => section.data === null)).toBe(true);
+    source.local = vi.fn(async () => local('reopened'));
+    store.setOpen(true);
+    await flush();
+    expect(store.getSnapshot().sections.local.data).toEqual(local('reopened'));
+    expect(source.tags).toHaveBeenCalledTimes(3);
+    expect(source.remote).not.toHaveBeenCalled();
+    expect(source.stashes).not.toHaveBeenCalled();
+    expect(source.info).toHaveBeenCalledTimes(1);
   });
 
   it('times out at five seconds and never accepts the expired request result', async () => {

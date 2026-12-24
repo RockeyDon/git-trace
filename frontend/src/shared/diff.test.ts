@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { visibleDiffLines } from './diff';
+import { iterateDiffLines, visibleDiffLines } from './diff';
 
 describe('visible diff', () => {
   it('omits file headers and hunk coordinates while keeping exact code lines', () => {
@@ -24,5 +24,13 @@ describe('visible diff', () => {
 
   it('has no code rows for a rename or mode-only change', () => {
     expect(visibleDiffLines('diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b\n')).toEqual([]);
+  });
+
+  it('iterates lazily without splitting the complete patch and preserves final empty context rows', () => {
+    const text = '@@ -1 +1 @@\n+first\n\n+last';
+    const lines = iterateDiffLines(text);
+    expect(lines.next().value).toEqual({ text: '+first', tone: 'added', start: 12 });
+    expect(Array.from(lines).map(line => line.text)).toEqual(['', '+last']);
+    expect(visibleDiffLines('@@ -1 +1 @@\n+last\n')).toEqual([{ text: '+last', tone: 'added' }]);
   });
 });

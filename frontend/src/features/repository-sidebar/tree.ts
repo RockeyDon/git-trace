@@ -4,17 +4,24 @@ export type TreeRow = { node: TreeNode; depth: number; parent: string | null; ex
 
 export function buildRefTree(refs: RefEntry[]): TreeNode[] {
   const roots: TreeNode[] = [];
+  const indexes = new WeakMap<TreeNode[], Map<string, TreeNode>>();
   for (const ref of refs) {
     const parts = ref.name.split('/');
     let siblings = roots;
     let path = '';
-    parts.forEach((name, index) => {
+    parts.forEach((name, partIndex) => {
       path = path ? `${path}/${name}` : name;
-      const kind = index === parts.length - 1 ? 'ref' : 'folder';
-      let node = siblings.find(item => item.path === path && item.kind === kind);
+      const kind = partIndex === parts.length - 1 ? 'ref' : 'folder';
+      let index = indexes.get(siblings);
+      if (!index) {
+        index = new Map();
+        indexes.set(siblings, index);
+      }
+      let node = index.get(`${kind}:${path}`);
       if (!node) {
         node = { id: `${kind}:${path}`, name, path, kind, children: [] };
         siblings.push(node);
+        index.set(node.id, node);
       }
       siblings = node.children;
     });

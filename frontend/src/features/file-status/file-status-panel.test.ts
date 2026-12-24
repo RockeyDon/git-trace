@@ -102,6 +102,41 @@ describe('file status panel store', () => {
     expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff('unstaged patch') });
   });
 
+  it('releases the snapshot and diff on close and restores the selected path on reopen', async () => {
+    const { api, store } = setup();
+    const selected = entry('selected', 'keep.txt', 'unstaged');
+    const restored = entry('restored', 'keep.txt', 'unstaged');
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'old', entries: [entry('first', 'first.txt', 'staged'), selected] })
+      .mockResolvedValueOnce({ snapshotId: 'new', entries: [entry('other', 'other.txt', 'staged'), restored] });
+    await store.open();
+    await store.select(selected);
+    store.close();
+    expect(store.getSnapshot()).toMatchObject({ snapshot: null, selected, diff: { kind: 'idle' }, loading: false });
+    await store.open();
+    expect(store.getSnapshot().selected).toBe(restored);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('new', 'restored');
+  });
+
+  it('does not restore closed state when a pending status or diff completes', async () => {
+    const { api, store } = setup();
+    const file = entry('a', 'a.txt', 'unstaged');
+    const status = deferred<Snapshot>();
+    const patch = deferred<FileDiff>();
+    api.loadStatus.mockReturnValueOnce(status.promise).mockResolvedValueOnce({ snapshotId: 'current', entries: [file] });
+    const opening = store.open();
+    store.close();
+    status.resolve({ snapshotId: 'late', entries: [file] });
+    await opening;
+    expect(store.getSnapshot()).toMatchObject({ snapshot: null, diff: { kind: 'idle' }, loading: false });
+    expect(api.loadDiff).not.toHaveBeenCalled();
+    api.loadDiff.mockReturnValueOnce(patch.promise);
+    await store.open();
+    store.close();
+    patch.resolve(diff('late patch'));
+    await patch.promise;
+    expect(store.getSnapshot()).toMatchObject({ snapshot: null, diff: { kind: 'idle' }, loading: false });
+  });
+
   it('matches path and group across refreshed IDs, then follows the selected file when staged', async () => {
     const { api, store } = setup();
     const staged = entry('s1', 'both.txt', 'staged');
@@ -151,6 +186,7 @@ describe('file status panel store', () => {
     await store.open();
     const pending = store.changeStage(unstaged);
     store.close();
+    expect(store.getSnapshot()).toMatchObject({ snapshot: null, diff: { kind: 'idle' }, operation: 'u', loading: false });
     await store.open();
     expect(api.loadStatus).toHaveBeenCalledTimes(1);
     action.resolve({ snapshotId: 'action', entries: [] });

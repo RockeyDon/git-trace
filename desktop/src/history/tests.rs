@@ -890,8 +890,114 @@ fn reports_malformed_ids_missing_commits_and_invalid_file_indices() {
 }
 
 #[test]
+fn bounded_commit_command_accepts_exact_limits_and_preserves_exit_status() {
+    let output = run_commit_bounded(
+        Command::new("sh").args([
+            "-c",
+            "printf '%016777216d' 0; printf '%065536d' 0 >&2; exit 7",
+        ]),
+        "test exact commit limits",
+    )
+    .unwrap();
+    assert_eq!(output.stdout.len(), MAX_COMMIT_BYTES);
+    assert_eq!(output.stderr.len(), MAX_COMMIT_ERROR_BYTES);
+    assert_eq!(output.status.code(), Some(7));
+}
+
+#[test]
+fn bounded_commit_command_kills_and_reaps_on_stderr_overflow() {
+    let repo = TestRepo::new();
+    let error = run_commit_bounded(
+        Command::new("sh").current_dir(&repo.0.root).args([
+            "-c",
+            "printf '%s' \"$$\" > child.pid; printf '%065537d' 0 >&2; while :; do :; done",
+        ]),
+        "test commit diagnostics",
+    )
+    .unwrap_err();
+    assert!(error.contains("stderr"), "{error}");
+    assert!(
+        error.contains(&MAX_COMMIT_ERROR_BYTES.to_string()),
+        "{error}"
+    );
+    let pid = fs::read_to_string(repo.0.root.join("child.pid")).unwrap();
+    let pid = nix::unistd::Pid::from_raw(pid.parse().unwrap());
+    assert_eq!(
+        nix::sys::wait::waitpid(pid, Some(nix::sys::wait::WaitPidFlag::WNOHANG)),
+        Err(nix::errno::Errno::ECHILD)
+    );
+}
+
+#[test]
+fn commit_detail_rejects_oversize_messages_through_both_entry_points() {
+    let repo = TestRepo::new();
+    repo.write("file", "sample\n");
+    repo.commit("base");
+    let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
+    let mut message = b"subject\n\n".to_vec();
+    message.resize(MAX_COMMIT_BYTES + 1, b'x');
+    repo.write("message", message);
+    let oid = repo.git(&["commit-tree", &tree, "-F", "message"]);
+    for error in [
+        repo.0.load_commit(&oid).unwrap_err(),
+        repo.0.load_file_diff(&oid, 0).unwrap_err(),
+    ] {
+        assert!(error.contains("stdout"), "{error}");
+        assert!(error.contains(&MAX_COMMIT_BYTES.to_string()), "{error}");
+    }
+}
+
+#[test]
+fn changed_files_reject_oversize_output_through_both_entry_points() {
+    let repo = TestRepo::new();
+    repo.write("file", "sample\n");
+    repo.commit("base");
+    let blob = repo.git(&["rev-parse", "HEAD:file"]);
+    let suffix = "x".repeat(170);
+    let mut entries = Vec::new();
+    for index in 0..98_000 {
+        writeln!(entries, "100644 blob {blob}\t{index:06}{suffix}").unwrap();
+    }
+    let tree = checked(
+        run_with_input(repo.0.git().arg("mktree"), &entries, "create test tree").unwrap(),
+        "create test tree",
+    )
+    .unwrap();
+    let tree = display(&tree).trim_end().to_string();
+    let oid = repo.git(&["commit-tree", &tree, "-m", "large changed file list"]);
+    for error in [
+        repo.0.load_commit(&oid).unwrap_err(),
+        repo.0.load_file_diff(&oid, 0).unwrap_err(),
+    ] {
+        assert!(error.contains("stdout"), "{error}");
+        assert!(error.contains(&MAX_COMMIT_BYTES.to_string()), "{error}");
+    }
+}
+
+#[test]
+fn changed_file_limit_counts_entries_and_preserves_rename_indices() {
+    let mut raw = b"R100\0old\0new\0".to_vec();
+    for _ in 1..MAX_CHANGED_FILES {
+        raw.extend_from_slice(b"M\0file\0");
+    }
+    let changes = parse_changes(&raw).unwrap();
+    assert_eq!(changes.len(), MAX_CHANGED_FILES);
+    assert_eq!(changes[0].old_path.as_deref(), Some(b"old".as_slice()));
+    assert_eq!(changes[0].path, b"new");
+    assert_eq!(changes[1].path, b"file");
+    raw.extend_from_slice(b"A\0extra\0");
+    let error = parse_changes(&raw).unwrap_err();
+    assert!(error.contains(&MAX_CHANGED_FILES.to_string()), "{error}");
+    assert!(error.contains("file limit"), "{error}");
+}
+
+#[test]
 fn rejects_unterminated_and_malformed_nul_records() {
     assert!(records(b"A\0filename", 0, "changed files").is_err());
+    assert!(parse_changes(b"A\0filename").is_err());
+    assert!(parse_changes(b"R100\0old\0").is_err());
+    assert!(parse_changes(b"A\0\0").is_err());
+    assert!(parse_changes(b"").unwrap().is_empty());
     assert!(parse_status(b"R").is_err());
     assert!(read_change("A".into(), || Ok(Some(Vec::new()))).is_err());
     let selected = FileChange {

@@ -73,3 +73,5 @@ button.ref-badge:hover, button.ref-badge[aria-expanded='true'] { box-shadow: ins
 .commit-message { margin-bottom: 9px; color: var(--soft-text); font-size: var(--font-size-label); line-height: 1.55; white-space: pre-wrap; }
 .parent-hashes { display: flex; flex-wrap: wrap; gap: 3px 8px; }
 .file-panel .file-list { padding: 3px 0; }
+.commit-files-scroll, .diff-panel .diff-scroll { overflow-anchor: none; }
+.virtual-file-list .file-row { height: 27px; min-height: 27px; box-sizing: border-box; }

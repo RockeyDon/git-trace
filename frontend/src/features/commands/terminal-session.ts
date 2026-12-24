@@ -96,6 +96,8 @@ export function createTerminalSession(transport: Transport, display: {
       session.phase = 'exited';
       session.input = '';
       display.onState({ kind: 'exited', code: event.code });
+      pending = { shellId: null, generation };
+      void reconcile();
     } else {
       fail(session, event.message);
     }

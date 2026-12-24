@@ -251,3 +251,61 @@ fn a_conflict_is_listed_once_and_resolution_can_be_staged() {
     assert!(repo.git(&["ls-files", "--unmerged"]).is_empty());
     assert_eq!(repo.git(&["show", ":file"]), b"resolved\n");
 }
+
+#[test]
+fn bounded_status_output_preserves_exact_limit_and_git_errors() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "printf 1234; printf failure >&2; exit 7"]);
+    let output = read_status_command(&mut command, 4).unwrap();
+    assert_eq!(output.stdout, b"1234");
+    assert_eq!(output.stderr, b"failure");
+    assert_eq!(output.status.code(), Some(7));
+    assert!(checked(output, "load file status")
+        .unwrap_err()
+        .contains("failure"));
+}
+
+#[test]
+fn oversized_status_streams_are_terminated_and_reaped() {
+    let repo = Fixture::new();
+    for (stream, redirect, limit) in [
+        ("标准输出", "", 128),
+        ("错误输出", " >&2", MAX_STATUS_BYTES),
+    ] {
+        let pid_path = repo.0.root.join("child-pid");
+        let script = format!(
+            "printf '%s' $$ > \"$1\"; while :; do printf '0123456789abcdef'{redirect}; done"
+        );
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", &script, "status-limit-test"])
+            .arg(&pid_path);
+        let started = std::time::Instant::now();
+        let error = read_status_command(&mut command, limit).unwrap_err();
+        assert!(error.contains(stream), "{error}");
+        assert!(error.contains("上限"), "{error}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let pid = fs::read_to_string(pid_path).unwrap();
+        let status = Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .unwrap();
+        assert!(
+            !status.status.success(),
+            "status child {pid} was not reaped"
+        );
+    }
+}
+
+#[test]
+fn status_entry_limit_rejects_whole_snapshot_without_truncation() {
+    let mut bytes = b"# branch.oid (initial)\0".to_vec();
+    for index in 0..MAX_STATUS_ENTRIES {
+        bytes.extend_from_slice(format!("? file-{index}\0").as_bytes());
+    }
+    assert_eq!(parse_status(&bytes).unwrap().1.len(), MAX_STATUS_ENTRIES);
+    bytes.extend_from_slice(b"? overflow\0");
+    let error = parse_status(&bytes).err().unwrap();
+    assert!(error.contains("100000"));
+    assert!(error.contains("上限"));
+}

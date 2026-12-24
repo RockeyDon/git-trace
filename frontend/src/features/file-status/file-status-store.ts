@@ -144,7 +144,14 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     open() { active = true; ++opening; return refresh(false); },
-    close() { active = false; ++statusRequest; ++diffRequest; ++selectionRequest; backgroundRefresh = undefined; },
+    close() {
+      active = false;
+      ++statusRequest;
+      ++diffRequest;
+      ++selectionRequest;
+      backgroundRefresh = undefined;
+      update({ snapshot: null, diff: idle, loading: false });
+    },
     refresh: () => refresh(),
     poll() {
       if (backgroundRefresh) return;

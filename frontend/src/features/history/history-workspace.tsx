@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { IconButton } from '../../shared/icon-button';
 import { PanelHeader } from '../../shared/panel-header';
 import { ResizeHandle } from '../../shared/resize-handle';
@@ -22,6 +22,8 @@ export function HistoryWorkspace({ open, store }: { open: boolean; store: Histor
   const [notice, setNotice] = useState<{ oid: string; error?: string } | null>(null);
   const request = useRef(0);
   const canReveal = filter.scope !== 'all' || !filter.showRemotes;
+
+  useLayoutEffect(() => { store.setOpen(open); }, [open, store]);
 
   async function locate(oid: string, reveal = false) {
     const attempt = ++request.current;
@@ -81,6 +83,6 @@ export function HistoryWorkspace({ open, store }: { open: boolean; store: Histor
         : <CommitTable repo={repo} store={store} state={state} open={open} />}
     </section>
     <ResizeHandle {...split.handle} className="panel-handle" label="调整历史与下方面板高度" />
-    <CommitInspection state={state} store={store} />
+    <CommitInspection state={state} store={store} open={open} />
   </main>;
 }

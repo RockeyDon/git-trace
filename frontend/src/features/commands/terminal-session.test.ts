@@ -55,6 +55,30 @@ it('renders early output, then acknowledges in order only after xterm consumes i
   opened.resolve({ sessionId: 'one' });
   await tick();
   expect(display.onState).toHaveBeenLastCalledWith({ kind: 'exited', code: 7 });
+  expect(transport.close.mock.calls).toEqual([['one']]);
+  expect(display.reset).toHaveBeenCalledTimes(1);
+});
+
+it('releases an exited backend session while keeping its screen and allows a fresh shell', async () => {
+  const { terminal, display, transport, channels } = setup();
+  terminal.start('zsh');
+  await tick();
+  channels[0].opened.resolve({ sessionId: 'one' });
+  await tick();
+  channels[0].emit({ type: 'exit', sessionId: 'one', code: 0 });
+  await tick();
+  expect(transport.close.mock.calls).toEqual([['one']]);
+  expect(display.reset).toHaveBeenCalledTimes(1);
+  expect(display.onState).toHaveBeenLastCalledWith({ kind: 'exited', code: 0 });
+  terminal.start('bash');
+  await tick();
+  channels[1].opened.resolve({ sessionId: 'two' });
+  await tick();
+  expect(transport.close.mock.calls).toEqual([['one']]);
+  expect(display.onState).toHaveBeenLastCalledWith({ kind: 'running' });
+  terminal.dispose();
+  await tick();
+  expect(transport.close.mock.calls).toEqual([['one'], ['two']]);
 });
 
 it('closes after the first ACK fails during startup and ignores subsequent terminal events', async () => {

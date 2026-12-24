@@ -2,8 +2,8 @@
 
 ### 提交历史浏览
 - **入口**: `src/features/history/index.ts` 的 `HistoryWorkspace`、`src/features/history/history.ts` 的 `createHistoryStore`
-- **描述**: 按页缓存和虚拟渲染历史，闲置十分钟后释放屏外页，双向滚动按原快照回读。
-- **更新**: 2026-12-21
+- **描述**: 历史缓存常规至多二十页并保护视口，闲置十分钟裁屏外页，隐藏释放详情差异，按原快照回读。
+- **更新**: 2026-12-24
 
 ### 提交拓扑图
 - **入口**: `src/features/history/graph.ts` 的 `createGraphBuilder`
@@ -16,9 +16,14 @@
 - **更新**: 2026-12-21
 
 ### 文件差异展示
-- **入口**: `src/shared/diff.ts` 与 `src/shared/diff-content.tsx`
-- **描述**: 隐藏文件头元信息，按差异块显示新增、删除和上下文代码。
-- **更新**: 2026-12-21
+- **入口**: `src/shared/diff.ts`、`virtual-diff.tsx` 与 `diff-virtualization.ts`
+- **描述**: 历史和工作区共用差异虚拟视口，逐行索引补丁，逻辑选区支持跨屏拖选、全选与完整复制。
+- **更新**: 2026-12-24
+
+### 提交详情虚拟列表
+- **入口**: `src/features/history/commit-files.tsx`、`inspection-virtualization.ts` 与 `src/shared/virtual-diff.tsx`
+- **描述**: 按视口渲染文件和差异，固定焦点行，支持跨屏键盘定位与逻辑文字选区，保持有界节点数。
+- **更新**: 2026-12-24
 
 ### 工作台浮层
 - **入口**: `src/app/app.tsx` 的 `ProjectWorkspace`
@@ -42,8 +47,8 @@
 
 ### 文件状态面板
 - **入口**: `src/features/file-status/file-status-panel.tsx` 的 `FileStatusPanel`、`file-status-store.ts` 的 `createFileStatusStore`
-- **描述**: 分组呈现暂存状态，以形状与颜色标识变更，支持逐文件操作、拖拽分隔及聚焦时自动刷新。
-- **更新**: 2026-12-23
+- **描述**: 同一视口虚拟渲染暂存分组，保留焦点行和完整键盘顺序，隐藏释放数据，重开恢复文件选择。
+- **更新**: 2026-12-24
 
 ### 视觉规则
 - **入口**: `src/styles/colors.css`、`src/styles/typography.css`、`src/shared/panel-header.tsx`、`src/shared/icon-button.tsx`
@@ -51,9 +56,9 @@
 - **更新**: 2026-12-23
 
 ### 仓库树形导航
-- **入口**: `src/features/repository-sidebar/` 的 `RepositorySidebar`、`createSidebarStore`
-- **描述**: 按组懒加载分支、标签和贮藏，支持树形搜索、当前分支标识与展开时缓存刷新。
-- **更新**: 2026-12-22
+- **入口**: `src/features/repository-sidebar/` 的 `RepositorySidebar`、`createSidebarStore` 与 `virtual-list.ts`
+- **描述**: 共享侧栏滚动视口虚拟渲染引用，完整树搜索与键盘定位，折叠隐藏释放数据，重开恢复展开状态。
+- **更新**: 2026-12-24
 
 ### 项目浏览器
 - **入口**: `src/features/project-browser/project-browser.tsx` 与 `library.ts`

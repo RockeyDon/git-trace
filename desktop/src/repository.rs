@@ -221,6 +221,79 @@ pub(crate) fn run(git: &mut Command, action: &str) -> Result<Output, String> {
         .map_err(|error| format!("Could not start Git to {action}: {error}"))
 }
 
+pub(crate) fn run_bounded(
+    command: &mut Command,
+    action: &str,
+    limit: usize,
+) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start Git to {action}: {error}"))?;
+    let stdout = child.stdout.take().expect("piped Git stdout");
+    let stderr = child.stderr.take().expect("piped Git stderr");
+    let mut output = Vec::new();
+    let mut errors = Vec::new();
+    let mut failure = None;
+    std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        for (is_stdout, reader, maximum) in [
+            (true, Box::new(stdout) as Box<dyn Read + Send>, limit),
+            (false, Box::new(stderr) as Box<dyn Read + Send>, 64 * 1024),
+        ] {
+            let sender = sender.clone();
+            scope.spawn(move || {
+                let mut bytes = Vec::new();
+                let result = reader
+                    .take(maximum as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|error| format!("Could not read Git output to {action}: {error}"))
+                    .and_then(|_| {
+                        if bytes.len() > maximum {
+                            let stream = if is_stdout {
+                                "stdout 标准输出"
+                            } else {
+                                "stderr 错误输出"
+                            };
+                            Err(format!(
+                                "Git {action} {stream}超过 {maximum} 字节上限，已终止读取。"
+                            ))
+                        } else {
+                            Ok(bytes)
+                        }
+                    });
+                let _ = sender.send((is_stdout, result));
+            });
+        }
+        drop(sender);
+        for (is_stdout, result) in receiver {
+            match result {
+                Ok(bytes) if is_stdout => output = bytes,
+                Ok(bytes) => errors = bytes,
+                Err(error) => {
+                    if failure.is_none() {
+                        failure = Some(error);
+                        let _ = child.kill();
+                    }
+                }
+            }
+        }
+    });
+    let status = child
+        .wait()
+        .map_err(|error| format!("Could not reap Git after {action}: {error}"))?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(Output {
+        status,
+        stdout: output,
+        stderr: errors,
+    })
+}
+
 pub(crate) fn checked(output: Output, action: &str) -> Result<Vec<u8>, String> {
     if output.status.success() {
         Ok(output.stdout)

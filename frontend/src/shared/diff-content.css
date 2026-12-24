@@ -4,3 +4,7 @@
 .diff-added { color: var(--diff-added-fg); background: var(--diff-added-bg); border-color: var(--diff-added-line); }
 .diff-deleted { color: var(--diff-deleted-fg); background: var(--diff-deleted-bg); border-color: var(--diff-deleted-line); }
 .diff-meta { color: var(--muted); background: var(--panel-header); }
+.virtual-diff .diff-line { height: 20px; min-height: 20px; line-height: 20px; box-sizing: border-box; }
+.virtual-diff .diff-spacer { display: block; }
+.virtual-diff { cursor: text; }
+.virtual-diff .diff-text-selection { color: HighlightText; background: Highlight; }

@@ -2,18 +2,24 @@ export type FileDiff = { kind: 'text' | 'binary' | 'empty' | 'tooLarge'; text: s
 
 type DiffLine = { text: string; tone: 'added' | 'deleted' | 'context' | 'meta' };
 
-export function visibleDiffLines(text: string): DiffLine[] {
+export function* iterateDiffLines(text: string): Generator<DiffLine & { start: number }> {
   let inHunk = false;
-  const lines = text.split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  return lines.flatMap((line): DiffLine[] => {
+  let start = 0;
+  while (start < text.length) {
+    const newline = text.indexOf('\n', start);
+    const end = newline === -1 ? text.length : newline;
+    const line = text.slice(start, end);
     if (line.startsWith('diff --git ')) inHunk = false;
     if (line.startsWith('@@ ')) {
       inHunk = true;
-      return [];
+    } else if (inHunk) {
+      const tone = line.startsWith('+') ? 'added' : line.startsWith('-') ? 'deleted' : line.startsWith('\\') ? 'meta' : 'context';
+      yield { text: line, tone, start };
     }
-    if (!inHunk) return [];
-    const tone = line.startsWith('+') ? 'added' : line.startsWith('-') ? 'deleted' : line.startsWith('\\') ? 'meta' : 'context';
-    return [{ text: line, tone }];
-  });
+    start = end + 1;
+  }
+}
+
+export function visibleDiffLines(text: string): DiffLine[] {
+  return Array.from(iterateDiffLines(text), ({ text: line, tone }) => ({ text: line, tone }));
 }

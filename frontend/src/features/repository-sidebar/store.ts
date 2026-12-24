@@ -83,11 +83,17 @@ export function createSidebarStore(api: SidebarApi = defaultApi, timeoutMs = 500
       if (next) {
         if (!state.info.data) void load('info');
         for (const kind of Object.keys(state.sections) as Section[]) if (state.sections[kind].expanded) void load(kind);
+      } else {
+        for (const kind of Object.keys(state.sections) as Section[]) {
+          ++generations[kind];
+          update(kind, empty());
+        }
       }
     },
     toggle(kind: Section) {
       const expanded = !state.sections[kind].expanded;
-      update(kind, { expanded });
+      ++generations[kind];
+      update(kind, { ...empty(), expanded });
       if (expanded) void load(kind);
     },
     retry: load,

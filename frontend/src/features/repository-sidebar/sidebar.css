@@ -84,6 +84,7 @@
 .repository-sidebar button:focus-visible, .repository-sidebar input:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .repository-flat-list { margin: 0; padding: 0; list-style: none; }
 .repository-flat-list .repository-ref-row { padding-inline-start: 45px; }
+.repository-virtual-spacer { pointer-events: none; }
 .repository-sidebar-message { margin: 0; padding: 7px 14px; color: var(--muted); }
 .repository-sidebar-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; color: var(--error-fg); }
 .repository-sidebar-error span { overflow-wrap: anywhere; }

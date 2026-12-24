@@ -3,8 +3,8 @@ import { useElementSize } from '../../shared/element-size';
 
 const splitSize = 6;
 
-export function useSplit(axis: 'x' | 'y', initial: number, firstMin: number, secondMin: number) {
-  const [ref, size] = useElementSize();
+export function useSplit(axis: 'x' | 'y', initial: number, firstMin: number, secondMin: number, enabled = true) {
+  const [ref, size] = useElementSize(enabled);
   const [ratio, setRatio] = useState(initial);
   const total = Math.max(0, (axis === 'x' ? size.width : size.height) - splitSize);
   const min = Math.min(firstMin, Math.floor(total / 2));

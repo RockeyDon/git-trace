@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileDiff } from '../../shared/diff';
-import { createHistoryStore as createStore, defaultHistoryFilter, historyIdleMs } from './history';
+import { createHistoryStore as createStore, defaultHistoryFilter, historyIdleMs, historyMaxCachedPages } from './history';
 import type { CommitDetail, CommitEntry, History, HistoryApi, HistoryCursor, HistoryFilter, HistoryLocation } from './history';
 
 function deferred<T>() {
@@ -101,6 +101,73 @@ describe('history browser selection', () => {
 });
 
 describe('history pages', () => {
+  it('bounds continuously browsed pages and replays evicted graph data from the pinned snapshot', async () => {
+    const rows = Array.from({ length: 1800 }, (_, index) => ({ ...detail(`commit-${index}`), parents: index < 1799 ? [`commit-${index + 1}`] : [] }));
+    const loadHistory = vi.fn(async (cursor: HistoryCursor | null): Promise<History> => {
+      const offset = cursor?.offset ?? 0;
+      return { ...history, cursor: { ...firstCursor, offset }, commits: rows.slice(offset, offset + 30),
+        nextCursor: offset + 30 < rows.length ? { ...firstCursor, offset: offset + 30 } : null };
+    });
+    const store = createHistoryStore({ loadHistory, loadCommit: async oid => detail(oid), loadFileDiff: async () => textDiff('') });
+    await store.loadHistory();
+    const original = store.getSnapshot().pages.get(0);
+    for (let index = 1; index < 60; index++) {
+      store.visibleRange(index * 30 - 10, index * 30, true);
+      await store.loadNextPage();
+      expect(store.getSnapshot().pages.size).toBeLessThanOrEqual(historyMaxCachedPages);
+    }
+    expect(store.getSnapshot().pages.has(0)).toBe(false);
+    expect(store.getSnapshot().rowCount).toBe(1800);
+    store.visibleRange(0, 10, true);
+    await store.ensureRange(0, 20);
+    expect(store.getSnapshot().pages.get(0)).toEqual(original);
+    expect(loadHistory).toHaveBeenLastCalledWith(firstCursor);
+  });
+
+  it('releases hidden inspection data, ignores late responses and restores the selected file', async () => {
+    const late = deferred<FileDiff>();
+    const loadFileDiff = vi.fn<HistoryApi['loadFileDiff']>().mockResolvedValueOnce(textDiff('first')).mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(textDiff('restored'));
+    const loadCommit = vi.fn(async (oid: string) => detail(oid));
+    const store = createHistoryStore({ loadHistory: async () => history, loadCommit, loadFileDiff });
+    await store.loadHistory();
+    await Promise.resolve();
+    store.selectFile(1);
+    store.setOpen(false);
+    late.resolve(textDiff('stale'));
+    await late.promise;
+    expect(store.getSnapshot()).toMatchObject({ oid: 'head', fileIndex: 1, commit: { kind: 'idle' }, diff: { kind: 'idle' } });
+    store.setOpen(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(loadFileDiff).toHaveBeenLastCalledWith('head', 1);
+    expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: textDiff('restored') });
+    expect(loadCommit).toHaveBeenCalledTimes(2);
+    const lateCommit = deferred<CommitDetail>();
+    loadCommit.mockReturnValueOnce(lateCommit.promise);
+    store.setOpen(false);
+    store.setOpen(true);
+    store.setOpen(false);
+    lateCommit.resolve(detail('head'));
+    await lateCommit.promise;
+    expect(store.getSnapshot()).toMatchObject({ fileIndex: 1, commit: { kind: 'idle' }, diff: { kind: 'idle' } });
+    store.setOpen(true);
+    await Promise.resolve();
+    expect(loadFileDiff).toHaveBeenLastCalledWith('head', 1);
+  });
+
+  it('keeps refreshed hidden histories lightweight until reopened', async () => {
+    const loadCommit = vi.fn(async (oid: string) => detail(oid));
+    const store = createHistoryStore({ loadHistory: async () => history, loadCommit, loadFileDiff: async () => textDiff('') });
+    store.setOpen(false);
+    await store.loadHistory();
+    expect(loadCommit).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toMatchObject({ oid: 'head', commit: { kind: 'idle' }, diff: { kind: 'idle' } });
+    store.setOpen(true);
+    await Promise.resolve();
+    expect(loadCommit).toHaveBeenCalledExactlyOnceWith('head');
+  });
+
   it('requests one page at a time and appends without changing selected detail or metadata', async () => {
     const first = firstPage;
     const reply = deferred<History>();

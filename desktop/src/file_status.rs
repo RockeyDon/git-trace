@@ -7,8 +7,11 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
+
+const MAX_STATUS_BYTES: usize = 16 * 1024 * 1024;
+const MAX_STATUS_ENTRIES: usize = 100_000;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -313,7 +316,7 @@ fn status_bytes(repository: &Repository) -> Result<Vec<u8>, String> {
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("GIT_CONFIG_NOSYSTEM");
     config.args(["config", "--null", "--path", "--get", "core.excludesFile"]);
-    let excludes = run(&mut config, "read Git ignore configuration")?;
+    let excludes = read_status_command(&mut config, MAX_STATUS_BYTES)?;
     if !(excludes.status.code() == Some(1)
         && excludes.stdout.is_empty()
         && excludes.stderr.is_empty())
@@ -335,7 +338,14 @@ fn status_bytes(repository: &Repository) -> Result<Vec<u8>, String> {
         "--renames",
         "--ignore-submodules=none",
     ]);
-    checked(run(&mut command, "load file status")?, "load file status")
+    checked(
+        read_status_command(&mut command, MAX_STATUS_BYTES)?,
+        "load file status",
+    )
+}
+
+fn read_status_command(command: &mut Command, limit: usize) -> Result<Output, String> {
+    crate::repository::run_bounded(command, "load file status", limit)
 }
 
 fn parse_status(bytes: &[u8]) -> Result<(Option<String>, Vec<Item>), String> {
@@ -347,6 +357,7 @@ fn parse_status(bytes: &[u8]) -> Result<(Option<String>, Vec<Item>), String> {
     let mut head = None;
     let mut items = Vec::new();
     while let Some(row) = rows.next() {
+        check_status_entry_count(items.len())?;
         if let Some(oid) = row.strip_prefix(b"# branch.oid ") {
             let oid = match oid {
                 b"(initial)" => None,
@@ -425,7 +436,17 @@ fn parse_status(bytes: &[u8]) -> Result<(Option<String>, Vec<Item>), String> {
             }
         }
     }
+    check_status_entry_count(items.len())?;
     Ok((head.ok_or_else(malformed)?, items))
+}
+
+fn check_status_entry_count(count: usize) -> Result<(), String> {
+    if count > MAX_STATUS_ENTRIES {
+        return Err(format!(
+            "文件状态超过 {MAX_STATUS_ENTRIES} 条变更上限，请减少工作区变更后重试。"
+        ));
+    }
+    Ok(())
 }
 
 fn local_path(bytes: &[u8]) -> Result<&Path, String> {

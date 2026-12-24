@@ -11,6 +11,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Output, Stdio};
 
 const PAGE_SIZE: usize = 30;
+const MAX_COMMIT_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(test)]
+const MAX_COMMIT_ERROR_BYTES: usize = 64 * 1024;
+const MAX_CHANGED_FILES: usize = 100_000;
 const MAX_CURSOR_OFFSET: usize = 9_007_199_254_740_991 - PAGE_SIZE;
 const SUMMARY_FORMAT: &str = "--format=%H%x00%P%x00%s%x00%an%x00%cI";
 const DETAIL_FORMAT: &str = "--format=%H%x00%P%x00%s%x00%an%x00%cI%x00%ae%x00%B";
@@ -502,7 +506,7 @@ impl Repository {
         let commitish = format!("{oid}^{{commit}}");
         let action = format!("load commit {oid}");
         let bytes = checked(
-            run(
+            run_commit_bounded(
                 self.git()
                     .arg("show")
                     .args(COMMIT_ARGS)
@@ -553,22 +557,13 @@ impl Repository {
 
     fn changes(&self, commit: &CommitSummary) -> Result<Vec<FileChange>, String> {
         let raw = checked(
-            run(
+            run_commit_bounded(
                 &mut self.tree_diff(commit, &["--name-status", "--find-renames"], &[]),
                 "list changed files",
             )?,
             "list changed files",
         )?;
-        let fields = records(&raw, 0, "changed files")?;
-        let mut fields = fields.into_iter();
-        let mut changes = Vec::new();
-        while let Some(status) = fields.next() {
-            let status = parse_status(status)?;
-            changes.push(read_change(status, || {
-                Ok(fields.next().map(<[u8]>::to_vec))
-            })?);
-        }
-        Ok(changes)
+        parse_changes(&raw)
     }
 
     pub fn load_commit(&self, oid: &str) -> Result<CommitDetail, String> {
@@ -773,6 +768,10 @@ fn find_history_index(git: Command, tips: &[String], oid: &str) -> Result<Option
     Ok(found)
 }
 
+fn run_commit_bounded(command: &mut Command, action: &str) -> Result<Output, String> {
+    crate::repository::run_bounded(command, action, MAX_COMMIT_BYTES)
+}
+
 fn run_with_input(git: &mut Command, input: &[u8], action: &str) -> Result<Output, String> {
     let mut child = git
         .stdin(Stdio::piped())
@@ -881,6 +880,29 @@ fn parse_refs(bytes: &[u8]) -> Result<(Vec<GitRef>, Vec<usize>), String> {
         })
         .collect::<Result<_, String>>()?;
     Ok((refs, nested))
+}
+
+fn parse_changes(raw: &[u8]) -> Result<Vec<FileChange>, String> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = raw
+        .strip_suffix(b"\0")
+        .ok_or_else(|| malformed("changed files"))?;
+    let mut fields = body.split(|&byte| byte == 0);
+    let mut changes = Vec::new();
+    while let Some(status) = fields.next() {
+        if changes.len() == MAX_CHANGED_FILES {
+            return Err(format!(
+                "Changed file list exceeds the {MAX_CHANGED_FILES} file limit."
+            ));
+        }
+        let status = parse_status(status)?;
+        changes.push(read_change(status, || {
+            Ok(fields.next().map(<[u8]>::to_vec))
+        })?);
+    }
+    Ok(changes)
 }
 
 fn parse_status(bytes: &[u8]) -> Result<String, String> {

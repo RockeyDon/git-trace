@@ -41,6 +41,7 @@ export type HistorySnapshot = {
 
 export const historyPageSize = 30;
 export const historyIdleMs = 10 * 60 * 1000;
+export const historyMaxCachedPages = 20;
 const idle = { kind: 'idle' } as const;
 const pending = { kind: 'pending' } as const;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -63,6 +64,7 @@ export function createHistoryStore(api: HistoryApi) {
   let lastActivity = 0;
   let compact = false;
   let disposed = false;
+  let open = true;
   let pageSettled = Promise.resolve();
   let historySettled = Promise.resolve();
   let readViewport: (() => { first: number; last: number }) | undefined;
@@ -77,6 +79,18 @@ export function createHistoryStore(api: HistoryApi) {
     const lastPage = pageStart(Math.max(viewport.first, viewport.last - 1));
     const pages = new Map([...state.pages].filter(([offset]) => offset >= firstPage && offset <= lastPage));
     if (pages.size !== state.pages.size) update({ pages });
+  }
+
+  function limitPages(pages: Map<number, CachedPage>, requested: number) {
+    const first = pageStart(viewport.first);
+    const last = pageStart(Math.max(viewport.first, viewport.last - 1));
+    const candidates = [...pages.keys()].filter(offset => offset !== requested && (offset < first || offset > last))
+      .sort((a, b) => Math.abs(b - requested) - Math.abs(a - requested));
+    for (const offset of candidates) {
+      if (pages.size <= historyMaxCachedPages) break;
+      pages.delete(offset);
+    }
+    return pages;
   }
 
   function armIdleTimer() {
@@ -196,7 +210,7 @@ export function createHistoryStore(api: HistoryApi) {
           const extendsFrontier = end > state.rowCount;
           if (extendsFrontier) frontier = graph.checkpoint();
           const current = state.history.kind === 'ready' ? state.history.data : metadata;
-          update({ pages, rowCount: Math.max(state.rowCount, end), history: { kind: 'ready', data: {
+          update({ pages: limitPages(pages, offset), rowCount: Math.max(state.rowCount, end), history: { kind: 'ready', data: {
             ...current, nextCursor: extendsFrontier ? response!.nextCursor : current.nextCursor,
           } } });
           if (compact && !jump) retainVisible();
@@ -295,10 +309,14 @@ export function createHistoryStore(api: HistoryApi) {
     return true;
   }
 
-  async function loadCommit(oid: string) {
+  async function loadCommit(oid: string, preferredFile = 0) {
     const request = ++commitRequest;
     ++diffRequest;
-    update({ oid, commit: pending, fileIndex: null, diff: idle });
+    if (!open) {
+      update({ oid, commit: idle, fileIndex: preferredFile, diff: idle });
+      return;
+    }
+    update({ oid, commit: pending, fileIndex: preferredFile, diff: idle });
     let commit: CommitDetail;
     try {
       commit = await api.loadCommit(oid);
@@ -307,8 +325,8 @@ export function createHistoryStore(api: HistoryApi) {
       return;
     }
     if (request !== commitRequest) return;
-    update({ commit: { kind: 'ready', data: commit } });
-    if (commit.files.length) void loadDiff(oid, 0);
+    update({ commit: { kind: 'ready', data: commit }, fileIndex: null });
+    if (commit.files.length) void loadDiff(oid, commit.files[preferredFile] ? preferredFile : 0);
   }
 
   async function loadDiff(oid: string, fileIndex: number) {
@@ -329,6 +347,19 @@ export function createHistoryStore(api: HistoryApi) {
       return () => { listeners.delete(listener); };
     },
     loadHistory, loadNextPage, ensureRange, visibleRange, selectIndex, locateCommit,
+    setOpen(next: boolean) {
+      if (open === next) return;
+      open = next;
+      if (next) {
+        if (state.oid) void loadCommit(state.oid, state.fileIndex ?? 0);
+      } else {
+        ++commitRequest;
+        ++diffRequest;
+        compact = true;
+        retainVisible();
+        update({ commit: idle, diff: idle });
+      }
+    },
     bindViewport(reader: () => { first: number; last: number }) {
       readViewport = reader;
       return () => { if (readViewport === reader) readViewport = undefined; };

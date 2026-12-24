@@ -17,12 +17,53 @@ use types::{
     Context, OperationKind, OperationProgress, OperationRequest, OperationResult, RepositoryState,
 };
 
+const PROGRESS_BYTE_LIMIT: usize = 256 * 1024;
+const PROGRESS_MESSAGE_LIMIT: usize = 1024;
+const PROGRESS_LIMIT_MESSAGE: &str = "实时进度输出已达显示上限，操作仍在执行，请等待最终结果。";
+
+#[derive(Default)]
+struct ProgressBudget {
+    bytes: usize,
+    messages: usize,
+    stopped: bool,
+}
+
+fn bounded_progress(
+    send: impl Fn(OperationProgress) -> Result<(), ()> + Send + Sync + 'static,
+) -> Progress {
+    let budget = Mutex::new(ProgressBudget::default());
+    Arc::new(move |message| {
+        let Ok(mut budget) = budget.lock() else {
+            return;
+        };
+        if budget.stopped {
+            return;
+        }
+        if budget.messages >= PROGRESS_MESSAGE_LIMIT
+            || budget.bytes.saturating_add(message.len()) > PROGRESS_BYTE_LIMIT
+        {
+            budget.stopped = true;
+            let _ = send(OperationProgress {
+                message: PROGRESS_LIMIT_MESSAGE.to_string(),
+            });
+            return;
+        }
+        let message_bytes = message.len();
+        if send(OperationProgress { message }).is_err() {
+            budget.stopped = true;
+            return;
+        }
+        budget.messages += 1;
+        budget.bytes += message_bytes;
+    })
+}
+
 #[derive(Default)]
 pub struct OperationsState {
     mutation: Mutex<()>,
     shared_mutation: Arc<Mutex<()>>,
     closing: AtomicBool,
-    snapshots: Mutex<HashMap<String, (std::path::PathBuf, String, Context)>>,
+    snapshots: Mutex<HashMap<String, (std::path::PathBuf, String)>>,
     order: Mutex<VecDeque<String>>,
     sequence: AtomicU64,
     active: Mutex<Option<(String, Arc<runner::Cancellation>)>>,
@@ -113,14 +154,7 @@ impl OperationsState {
             .order
             .lock()
             .map_err(|_| "Operation snapshots are unavailable.".to_string())?;
-        snapshots.insert(
-            token.clone(),
-            (
-                repo.root.clone(),
-                snapshot.fingerprint,
-                snapshot.context.clone(),
-            ),
-        );
+        snapshots.insert(token.clone(), (repo.root.clone(), snapshot.fingerprint));
         order.push_back(token);
         while order.len() > 32 {
             if let Some(oldest) = order.pop_front() {
@@ -174,7 +208,7 @@ impl OperationsState {
             .cloned();
         let mut before = context::capture(repo)?;
         before.context.token = token.to_string();
-        let Some((path, fingerprint, _)) = saved else {
+        let Some((path, fingerprint)) = saved else {
             return Ok(OperationResult {
                 success: false,
                 message: "This operation context expired. Refresh and try again.".to_string(),
@@ -291,9 +325,7 @@ pub async fn execute_operation(
 ) -> Result<OperationResult, String> {
     let project = crate::project_windows::resolve(&window)?;
     let app = window.app_handle().clone();
-    let progress: Progress = Arc::new(move |message| {
-        let _ = on_progress.send(OperationProgress { message });
-    });
+    let progress = bounded_progress(move |progress| on_progress.send(progress).map_err(|_| ()));
     let changed_project = Arc::clone(&project);
     let result = tauri::async_runtime::spawn_blocking(move || {
         project.operations.execute_with_files(
@@ -328,6 +360,125 @@ pub fn cancel_operation(window: tauri::WebviewWindow, token: String) -> Result<b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_progress_stops_after_byte_limit_with_one_notice() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&output);
+        let progress = bounded_progress(move |event| {
+            received.lock().unwrap().push(event.message);
+            Ok(())
+        });
+        progress("x".repeat(PROGRESS_BYTE_LIMIT));
+        progress("next".to_string());
+        progress("ignored".to_string());
+
+        let output = output.lock().unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].len(), PROGRESS_BYTE_LIMIT);
+        assert_eq!(output[1], PROGRESS_LIMIT_MESSAGE);
+    }
+
+    #[test]
+    fn bounded_progress_stops_after_message_limit_with_one_notice() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&output);
+        let progress = bounded_progress(move |event| {
+            received.lock().unwrap().push(event.message);
+            Ok(())
+        });
+        for _ in 0..PROGRESS_MESSAGE_LIMIT {
+            progress("x".to_string());
+        }
+        progress("next".to_string());
+
+        let output = output.lock().unwrap();
+        assert_eq!(output.len(), PROGRESS_MESSAGE_LIMIT + 1);
+        assert_eq!(output.last().unwrap(), PROGRESS_LIMIT_MESSAGE);
+    }
+
+    #[test]
+    fn bounded_progress_stops_after_send_failure() {
+        let attempts = Arc::new(Mutex::new(0));
+        let observed = Arc::clone(&attempts);
+        let progress = bounded_progress(move |_| {
+            *observed.lock().unwrap() += 1;
+            Err(())
+        });
+        progress("first".to_string());
+        progress("second".to_string());
+        assert_eq!(*attempts.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn bounded_progress_serializes_concurrent_senders() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&output);
+        let progress = bounded_progress(move |event| {
+            received.lock().unwrap().push(event.message);
+            Ok(())
+        });
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let progress = Arc::clone(&progress);
+                scope.spawn(move || {
+                    for _ in 0..PROGRESS_MESSAGE_LIMIT {
+                        progress("x".to_string());
+                    }
+                });
+            }
+        });
+        let output = output.lock().unwrap();
+        assert_eq!(output.len(), PROGRESS_MESSAGE_LIMIT + 1);
+        assert_eq!(output.last().unwrap(), PROGRESS_LIMIT_MESSAGE);
+    }
+
+    #[test]
+    fn snapshots_retain_only_validation_metadata_and_expire_old_tokens() {
+        let state = OperationsState::default();
+        let repository = Repository {
+            root: std::path::PathBuf::from("/test/repository"),
+        };
+        let mut tokens = Vec::new();
+        for index in 0..33 {
+            let fingerprint = format!("fingerprint-{index}");
+            let context = state
+                .remember(
+                    &repository,
+                    context::Snapshot {
+                        fingerprint: fingerprint.clone(),
+                        context: Context {
+                            token: String::new(),
+                            head: None,
+                            current_branch: None,
+                            state: None,
+                            conflicts: false,
+                            remotes: Vec::new(),
+                            branches: vec![types::Branch {
+                                name: "refs/heads/main".into(),
+                                oid: "a".repeat(40),
+                                upstream: None,
+                                worktree: None,
+                            }],
+                        },
+                    },
+                )
+                .unwrap();
+            assert_eq!(context.branches[0].name, "refs/heads/main");
+            assert_eq!(
+                state.snapshots.lock().unwrap().get(&context.token),
+                Some(&(repository.root.clone(), fingerprint))
+            );
+            tokens.push(context.token);
+        }
+        let snapshots = state.snapshots.lock().unwrap();
+        assert_eq!(snapshots.len(), 32);
+        assert!(!snapshots.contains_key(&tokens[0]));
+        assert!(tokens[1..]
+            .iter()
+            .all(|token| snapshots.contains_key(token)));
+        assert_eq!(state.order.lock().unwrap().len(), 32);
+    }
 
     #[test]
     fn closing_prevents_queued_mutations_and_busy_operations_prevent_closing() {

@@ -3,7 +3,7 @@ import './styles/colors.css';
 import './styles/typography.css';
 import './styles/base.css';
 import './shared/ui.css';
-import { App } from './app/app';
+import { App } from './app/window-entry';
 
 document.addEventListener('contextmenu', event => event.preventDefault());
 

@@ -13,14 +13,14 @@ import { repositoryChanged } from '../shared/repository-events';
 import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
 
-export function App() {
+export function ProjectWorkspace({ project }: { project: { id: string; name: string; path: string } }) {
   const openFile = (target: Target) => invoke<void>('open_worktree_file', { snapshotId: target.snapshotId, entryId: target.entryId });
-  return <RepositoryOperationsProvider repository="knowledge-admin" onRefresh={repositoryChanged} onOpenFile={openFile}>
-    <Workspace />
+  return <RepositoryOperationsProvider repository={project.path} onRefresh={repositoryChanged} onOpenFile={openFile}>
+    <Workspace projectName={project.name} />
   </RepositoryOperationsProvider>;
 }
 
-function Workspace() {
+function Workspace({ projectName }: { projectName: string }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(208);
   const [shell, shellSize] = useElementSize();
@@ -45,7 +45,7 @@ function Workspace() {
   return <div ref={shell} className="dock-shell" data-sidebar-open={sidebarOpen}
     style={{ '--sidebar-width': `${actualSidebarWidth}px` } as CSSProperties}>
     <div id="repository-sidebar" className="sidebar-slot" hidden={!sidebarOpen}>
-      <RepositorySidebar open={sidebarOpen} historyOpen={historyOpen} />
+      <RepositorySidebar open={sidebarOpen} historyOpen={historyOpen} projectName={projectName} />
     </div>
     {sidebarOpen && <ResizeHandle axis="x" label="调整侧栏宽度" className="sidebar-divider" min={164} max={sidebarMax}
       value={actualSidebarWidth} onChange={setSidebarWidth} />}

@@ -10,10 +10,9 @@ pub mod worktree;
 use crate::repository::Repository;
 use runner::Progress;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::ipc::Channel;
-use tauri::Manager;
 use types::{
     Context, OperationKind, OperationProgress, OperationRequest, OperationResult, RepositoryState,
 };
@@ -21,6 +20,7 @@ use types::{
 #[derive(Default)]
 pub struct OperationsState {
     mutation: Mutex<()>,
+    closing: AtomicBool,
     snapshots: Mutex<HashMap<String, (std::path::PathBuf, String, Context)>>,
     order: Mutex<VecDeque<String>>,
     sequence: AtomicU64,
@@ -53,9 +53,26 @@ impl OperationsState {
     }
 
     pub fn mutation_guard(&self) -> Result<MutexGuard<'_, ()>, String> {
-        self.mutation
+        let guard = self
+            .mutation
             .lock()
-            .map_err(|_| "The repository mutation lock is unavailable.".to_string())
+            .map_err(|_| "The repository mutation lock is unavailable.".to_string())?;
+        if self.closing.load(Ordering::Acquire) {
+            return Err("The project window is closing.".to_string());
+        }
+        Ok(guard)
+    }
+
+    pub fn prepare_close(&self) -> bool {
+        let Ok(_guard) = self.mutation.try_lock() else {
+            return false;
+        };
+        self.closing.store(true, Ordering::Release);
+        true
+    }
+
+    pub fn cancel_close(&self) {
+        self.closing.store(false, Ordering::Release);
     }
 
     fn remember(
@@ -238,34 +255,31 @@ impl OperationsState {
 }
 
 #[tauri::command]
-pub async fn operation_context(
-    state: tauri::State<'_, Arc<OperationsState>>,
-) -> Result<Context, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || state.context(&Repository::fixed()))
+pub async fn operation_context(window: tauri::WebviewWindow) -> Result<Context, String> {
+    let project = crate::project_windows::resolve(&window)?;
+    tauri::async_runtime::spawn_blocking(move || project.operations.context(&project.repository))
         .await
         .map_err(|error| format!("Operation worker failed: {error}"))?
 }
 
 #[tauri::command]
 pub async fn execute_operation(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<OperationsState>>,
+    window: tauri::WebviewWindow,
     token: String,
     request: OperationRequest,
     on_progress: Channel<OperationProgress>,
 ) -> Result<OperationResult, String> {
-    let state = state.inner().clone();
+    let project = crate::project_windows::resolve(&window)?;
     let progress: Progress = Arc::new(move |message| {
         let _ = on_progress.send(OperationProgress { message });
     });
     tauri::async_runtime::spawn_blocking(move || {
-        state.execute_with_files(
-            &Repository::fixed(),
+        project.operations.execute_with_files(
+            &project.repository,
             &token,
             &request,
             &progress,
-            &app.state::<crate::file_status::FileStatusState>(),
+            &project.files,
         )
     })
     .await
@@ -273,23 +287,47 @@ pub async fn execute_operation(
 }
 
 #[tauri::command]
-pub async fn repository_state() -> Result<RepositoryState, String> {
-    tauri::async_runtime::spawn_blocking(move || context::repository_state(&Repository::fixed()))
+pub async fn repository_state(window: tauri::WebviewWindow) -> Result<RepositoryState, String> {
+    let project = crate::project_windows::resolve(&window)?;
+    tauri::async_runtime::spawn_blocking(move || context::repository_state(&project.repository))
         .await
         .map_err(|error| format!("Repository state worker failed: {error}"))?
 }
 
 #[tauri::command]
-pub fn cancel_operation(
-    state: tauri::State<'_, Arc<OperationsState>>,
-    token: String,
-) -> Result<bool, String> {
-    state.cancel(&token)
+pub fn cancel_operation(window: tauri::WebviewWindow, token: String) -> Result<bool, String> {
+    crate::project_windows::resolve(&window)?
+        .operations
+        .cancel(&token)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_prevents_queued_mutations_and_busy_operations_prevent_closing() {
+        let state = OperationsState::default();
+        let mutation = state.mutation_guard().unwrap();
+        assert!(!state.prepare_close());
+        drop(mutation);
+        assert!(state.prepare_close());
+        assert!(state.mutation_guard().is_err());
+        state.cancel_close();
+        assert!(state.mutation_guard().is_ok());
+    }
+
+    #[test]
+    fn project_operation_tokens_and_mutation_locks_are_isolated() {
+        let first = OperationsState::default();
+        let second = OperationsState::default();
+        let first_mutation = first.mutation_guard().unwrap();
+        assert!(second.mutation_guard().is_ok());
+        *first.active.lock().unwrap() =
+            Some(("first".into(), Arc::new(runner::Cancellation::default())));
+        assert!(!second.cancel("first").unwrap());
+        drop(first_mutation);
+    }
 
     #[test]
     fn cancellation_requires_current_token() {

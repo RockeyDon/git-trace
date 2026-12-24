@@ -60,6 +60,7 @@ impl CommandsState {
 
     pub(super) fn open(
         &self,
+        repository: &Repository,
         shell_id: &str,
         cols: u16,
         rows: u16,
@@ -97,7 +98,7 @@ impl CommandsState {
         let mut command = CommandBuilder::new(&shell.path);
         command.arg("-l");
         command.arg("-i");
-        command.cwd(Repository::fixed().root);
+        command.cwd(&repository.root);
         command.env("TERM", "xterm-256color");
         command.env("HOME", account.dir.to_string_lossy().as_ref());
         command.env("USER", &account.name);
@@ -565,6 +566,18 @@ mod tests {
             assert!(MAX_CHUNK <= MAX_OUTSTANDING);
         }
         assert_eq!(MAX_OUTSTANDING / MAX_CHUNK, 8);
+    }
+
+    #[test]
+    fn shutting_down_one_project_does_not_close_another_terminal_service() {
+        let first = CommandsState::default();
+        let second = CommandsState::default();
+        *first.generation.lock().unwrap() = 12;
+        first.shutdown();
+        assert!(first.shutting_down.load(Ordering::Acquire));
+        assert!(!second.shutting_down.load(Ordering::Acquire));
+        assert_eq!(*second.generation.lock().unwrap(), 0);
+        assert!(second.inner.lock().unwrap().session.is_none());
     }
 
     #[test]

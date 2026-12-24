@@ -1,0 +1,392 @@
+use crate::commands::CommandsState;
+use crate::file_status::FileStatusState;
+use crate::operations::OperationsState;
+use crate::project_library::LibraryState;
+use crate::repository::Repository;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+pub struct ProjectRuntime {
+    pub repository: Repository,
+    pub files: FileStatusState,
+    pub operations: OperationsState,
+    pub commands: CommandsState,
+}
+
+struct ProjectWindow {
+    id: String,
+    name: String,
+    runtime: Arc<ProjectRuntime>,
+}
+
+#[derive(Default)]
+pub struct ProjectWindows {
+    windows: Mutex<HashMap<String, ProjectWindow>>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WindowContext {
+    Browser,
+    Project {
+        id: String,
+        name: String,
+        path: String,
+    },
+}
+
+impl ProjectWindow {
+    fn context(&self) -> WindowContext {
+        WindowContext::Project {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            path: self.runtime.repository.root.to_string_lossy().into_owned(),
+        }
+    }
+}
+
+impl ProjectWindows {
+    pub fn runtime(&self, label: &str) -> Result<Arc<ProjectRuntime>, String> {
+        self.windows
+            .lock()
+            .map_err(|_| "Project windows are unavailable.".to_string())?
+            .get(label)
+            .map(|entry| Arc::clone(&entry.runtime))
+            .ok_or_else(|| "This window has no project context.".to_string())
+    }
+
+    pub fn rename(&self, app: &tauri::AppHandle, id: &str, _name: &str) -> Result<(), String> {
+        let mut windows = self
+            .windows
+            .lock()
+            .map_err(|_| "Project windows are unavailable.".to_string())?;
+        if !windows.values().any(|entry| entry.id == id) {
+            return Ok(());
+        }
+        let project = app.state::<LibraryState>().get_project(id)?;
+        for (label, entry) in windows.iter_mut().filter(|(_, entry)| entry.id == id) {
+            entry.name = project.name.clone();
+            if let Some(window) = app.get_webview_window(label) {
+                window
+                    .set_title(&format!("{} — GitTrace", entry.name))
+                    .map_err(|error| error.to_string())?;
+                window
+                    .emit("project-context-changed", entry.context())
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn close_requested(&self, window: &tauri::Window, api: &tauri::CloseRequestApi) {
+        let Ok(windows) = self.windows.lock() else {
+            api.prevent_close();
+            return;
+        };
+        if let Some(entry) = windows.get(window.label()) {
+            if !entry.runtime.operations.prepare_close() {
+                api.prevent_close();
+                let _ = window.emit(
+                    "project-close-blocked",
+                    "Git 操作正在执行，请等待完成后再关闭项目窗口。",
+                );
+            }
+        }
+    }
+
+    pub fn destroyed(&self, label: &str) {
+        if let Ok(mut windows) = self.windows.lock() {
+            if let Some(entry) = windows.remove(label) {
+                entry.runtime.commands.shutdown();
+            }
+        }
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(windows) = self.windows.lock() {
+            for entry in windows.values() {
+                entry.runtime.commands.shutdown();
+            }
+        }
+    }
+
+    pub fn prepare_exit(&self) -> bool {
+        let Ok(windows) = self.windows.lock() else {
+            return false;
+        };
+        let mut prepared: Vec<&OperationsState> = Vec::new();
+        for entry in windows.values() {
+            if !entry.runtime.operations.prepare_close() {
+                for operations in prepared {
+                    operations.cancel_close();
+                }
+                return false;
+            }
+            prepared.push(&entry.runtime.operations);
+        }
+        true
+    }
+}
+
+pub fn resolve(window: &WebviewWindow) -> Result<Arc<ProjectRuntime>, String> {
+    window.state::<ProjectWindows>().runtime(window.label())
+}
+
+pub fn rename_project(app: &tauri::AppHandle, id: &str, name: &str) -> Result<(), String> {
+    app.state::<ProjectWindows>().rename(app, id, name)
+}
+
+fn discover_saved_project(path: &std::path::Path) -> Result<Repository, String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("无法访问项目目录：{error}"))?;
+    let repository = Repository::discover(&canonical)?;
+    if repository.root != canonical {
+        return Err("原仓库路径身份发生变化，请重新添加项目。".into());
+    }
+    Ok(repository)
+}
+
+#[tauri::command]
+pub fn window_context(window: WebviewWindow) -> Result<WindowContext, String> {
+    if window.label() == "main" {
+        return Ok(WindowContext::Browser);
+    }
+    window
+        .state::<ProjectWindows>()
+        .windows
+        .lock()
+        .map_err(|_| "Project windows are unavailable.".to_string())?
+        .get(window.label())
+        .map(ProjectWindow::context)
+        .ok_or_else(|| "This window has no project context.".to_string())
+}
+
+#[tauri::command]
+pub async fn project_open(window: WebviewWindow, id: String) -> Result<WindowContext, String> {
+    let app = window.app_handle().clone();
+    let project = app.state::<LibraryState>().get_project(&id)?;
+    let path = PathBuf::from(&project.path);
+    let repository = tauri::async_runtime::spawn_blocking(move || discover_saved_project(&path))
+        .await
+        .map_err(|error| format!("Project worker failed: {error}"))??;
+    let state = app.state::<ProjectWindows>();
+    let mut windows = state
+        .windows
+        .lock()
+        .map_err(|_| "Project windows are unavailable.".to_string())?;
+    // Resolve again after filesystem work so concurrent rename/delete cannot restore stale records.
+    let project = app.state::<LibraryState>().get_project(&id)?;
+    if let Some((label, entry)) = windows
+        .iter_mut()
+        .find(|(_, entry)| entry.runtime.repository.root == repository.root)
+    {
+        entry.id = project.id;
+        entry.name = project.name;
+        let context = entry.context();
+        if let Some(existing) = app.get_webview_window(label) {
+            existing
+                .set_title(&format!("{} — GitTrace", entry.name))
+                .map_err(|error| error.to_string())?;
+            existing
+                .emit("project-context-changed", context.clone())
+                .map_err(|error| error.to_string())?;
+            existing.unminimize().map_err(|error| error.to_string())?;
+            existing.show().map_err(|error| error.to_string())?;
+            existing.set_focus().map_err(|error| error.to_string())?;
+            return Ok(context);
+        }
+        return Err("The project window is closing. Try again.".to_string());
+    }
+    let label = format!("project-{}", uuid::Uuid::new_v4());
+    let entry = ProjectWindow {
+        id: project.id,
+        name: project.name,
+        runtime: Arc::new(ProjectRuntime {
+            repository,
+            files: FileStatusState::default(),
+            operations: OperationsState::default(),
+            commands: CommandsState::default(),
+        }),
+    };
+    let title = format!("{} — GitTrace", entry.name);
+    windows.insert(label.clone(), entry);
+    drop(windows);
+    let result = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+        .title(title)
+        .inner_size(1360.0, 880.0)
+        .min_inner_size(900.0, 580.0)
+        .disable_drag_drop_handler()
+        .build();
+    match result {
+        Ok(created) => {
+            // A rename can finish while WebKit is being created; apply the latest registered context.
+            let windows = state
+                .windows
+                .lock()
+                .map_err(|_| "Project windows are unavailable.".to_string())?;
+            let entry = windows
+                .get(&label)
+                .ok_or("The project window closed during creation.")?;
+            let context = entry.context();
+            created
+                .set_title(&format!("{} — GitTrace", entry.name))
+                .map_err(|error| error.to_string())?;
+            created
+                .emit("project-context-changed", context.clone())
+                .map_err(|error| error.to_string())?;
+            created.set_focus().map_err(|error| error.to_string())?;
+            Ok(context)
+        }
+        Err(error) => {
+            state.destroyed(&label);
+            Err(format!("Could not open project window: {error}"))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn show_project_browser(app: tauri::AppHandle) -> Result<(), String> {
+    let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
+            .title("项目浏览器 — GitTrace")
+            .inner_size(1000.0, 720.0)
+            .min_inner_size(720.0, 480.0)
+            .disable_drag_drop_handler()
+            .build()
+            .map_err(|error| error.to_string())?,
+    };
+    window.unminimize().map_err(|error| error.to_string())?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestProject {
+        root: PathBuf,
+        runtime: Arc<ProjectRuntime>,
+    }
+
+    impl TestProject {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("gittrace-window-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let output = std::process::Command::new("git")
+                .args(["init", "--quiet", "--initial-branch=main"])
+                .arg(&root)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            std::fs::write(root.join("file.txt"), name).unwrap();
+            let runtime = Arc::new(ProjectRuntime {
+                repository: Repository { root: root.clone() },
+                files: FileStatusState::default(),
+                operations: OperationsState::default(),
+                commands: CommandsState::default(),
+            });
+            Self { root, runtime }
+        }
+    }
+
+    impl Drop for TestProject {
+        fn drop(&mut self) {
+            self.runtime.commands.shutdown();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn browser_has_no_runtime_and_project_registration_keeps_state_isolated() {
+        let first = TestProject::new("first");
+        let second = TestProject::new("second");
+        let registry = ProjectWindows::default();
+        {
+            let mut windows = registry.windows.lock().unwrap();
+            for (label, project) in [("project-first", &first), ("project-second", &second)] {
+                windows.insert(
+                    label.into(),
+                    ProjectWindow {
+                        id: label.into(),
+                        name: label.into(),
+                        runtime: Arc::clone(&project.runtime),
+                    },
+                );
+            }
+        }
+        assert!(registry.runtime("main").is_err());
+        assert!(Arc::ptr_eq(
+            &registry.runtime("project-first").unwrap(),
+            &first.runtime
+        ));
+        assert!(!Arc::ptr_eq(
+            &registry.runtime("project-first").unwrap(),
+            &registry.runtime("project-second").unwrap()
+        ));
+        let first_status =
+            serde_json::to_value(first.runtime.files.load(&first.runtime.repository).unwrap())
+                .unwrap();
+        let snapshot = first_status["snapshotId"].as_str().unwrap();
+        let entry = first_status["entries"][0]["id"].as_str().unwrap();
+        assert!(second
+            .runtime
+            .files
+            .diff(&second.runtime.repository, snapshot, entry)
+            .is_err());
+        second
+            .runtime
+            .files
+            .load(&second.runtime.repository)
+            .unwrap();
+        let first_diff = first
+            .runtime
+            .files
+            .diff(&first.runtime.repository, snapshot, entry)
+            .unwrap();
+        assert!(first_diff.text.contains("first"));
+        assert!(!first_diff.text.contains("second"));
+        let guard = first.runtime.operations.mutation_guard().unwrap();
+        assert!(!registry.prepare_exit());
+        assert!(second.runtime.operations.mutation_guard().is_ok());
+        drop(guard);
+        registry.destroyed("project-first");
+        assert!(registry.runtime("project-first").is_err());
+        assert!(registry.runtime("project-second").is_ok());
+        assert!(second.runtime.operations.mutation_guard().is_ok());
+    }
+
+    #[test]
+    fn exiting_prevents_new_mutations_for_all_project_runtimes() {
+        let project = TestProject::new("first");
+        let registry = ProjectWindows::default();
+        registry.windows.lock().unwrap().insert(
+            "project-one".into(),
+            ProjectWindow {
+                id: "one".into(),
+                name: "One".into(),
+                runtime: Arc::clone(&project.runtime),
+            },
+        );
+        assert!(registry.prepare_exit());
+        assert!(project.runtime.operations.mutation_guard().is_err());
+    }
+
+    #[test]
+    fn saved_project_cannot_silently_resolve_to_a_parent_repository() {
+        let project = TestProject::new("outer");
+        let nested = project.root.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        assert!(discover_saved_project(&project.root).is_ok());
+        assert_eq!(
+            discover_saved_project(&nested).err().as_deref(),
+            Some("原仓库路径身份发生变化，请重新添加项目。")
+        );
+    }
+}

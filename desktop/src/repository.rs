@@ -1,22 +1,53 @@
 use serde::Serialize;
 use std::io::{self, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdout, Command, ExitStatus, Output, Stdio};
 
-const REPOSITORY: &str = "/Users/rockeydon/Projects/ai-precisecheck/knowledge-admin";
 const GIT: &str = "/usr/bin/git";
 pub(crate) const MAX_DIFF_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_ERROR_BYTES: u64 = 8192;
 
+#[derive(Clone, Debug)]
 pub struct Repository {
     pub(crate) root: PathBuf,
 }
 
 impl Repository {
-    pub fn fixed() -> Self {
-        Self {
-            root: PathBuf::from(REPOSITORY),
+    pub fn discover_or_init(path: &Path) -> Result<Self, String> {
+        let path = normalize_directory(path)?;
+        match probe_repository(&path)? {
+            Probe::Repository(root) => Ok(Self { root }),
+            Probe::NoRepository => {
+                let mut git = clean_git_environment();
+                let output = git
+                    .current_dir(&path)
+                    .args(["init", "--quiet"])
+                    .output()
+                    .map_err(|error| {
+                        format!("Could not start Git to initialize repository: {error}")
+                    })?;
+                if !output.status.success() {
+                    return Err(git_failure(
+                        "initialize repository",
+                        output.status,
+                        &output.stderr,
+                    ));
+                }
+                Self::discover(&path)
+            }
+            Probe::Bare => Err("Bare Git repositories are not supported.".to_string()),
+            Probe::Invalid(error) => Err(error),
+        }
+    }
+
+    pub fn discover(path: &Path) -> Result<Self, String> {
+        let path = normalize_directory(path)?;
+        match probe_repository(&path)? {
+            Probe::Repository(root) => Ok(Self { root }),
+            Probe::NoRepository => Err("Directory is not inside a Git work tree.".to_string()),
+            Probe::Bare => Err("Bare Git repositories are not supported.".to_string()),
+            Probe::Invalid(error) => Err(error),
         }
     }
 
@@ -52,6 +83,104 @@ impl Repository {
         git
     }
 }
+
+fn normalize_directory(path: &Path) -> Result<PathBuf, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("Could not access project directory: {error}"))?;
+    if !path.is_dir() {
+        return Err("Project path is not a directory.".to_string());
+    }
+    if path
+        .components()
+        .any(|component| component.as_os_str() == ".git")
+    {
+        return Err("Git metadata directories are not project paths.".to_string());
+    }
+    Ok(path)
+}
+
+enum Probe {
+    Repository(PathBuf),
+    NoRepository,
+    Bare,
+    Invalid(String),
+}
+
+fn probe_repository(path: &Path) -> Result<Probe, String> {
+    let mut bare = clean_git_environment();
+    let output = bare
+        .current_dir(path)
+        .args(["rev-parse", "--is-bare-repository"])
+        .output()
+        .map_err(|error| format!("Could not start Git to discover repository: {error}"))?;
+    if output.status.success() && output.stdout.trim_ascii() == b"true" {
+        return Ok(Probe::Bare);
+    }
+    let mut git = clean_git_environment();
+    let output = git
+        .current_dir(path)
+        .args(["rev-parse", "--show-toplevel", "--is-inside-work-tree"])
+        .output()
+        .map_err(|error| format!("Could not start Git to discover repository: {error}"))?;
+    if !output.status.success() {
+        return Ok(
+            if has_git_metadata(path) || !is_missing_repository(&output.stderr) {
+                Probe::Invalid("Git repository metadata is invalid.".to_string())
+            } else {
+                Probe::NoRepository
+            },
+        );
+    }
+    let lines: Vec<_> = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .collect();
+    let [root, inside] = lines.as_slice() else {
+        return Ok(Probe::Invalid(
+            "Git repository root contains an unsupported newline or Git returned malformed data."
+                .to_string(),
+        ));
+    };
+    if inside != b"true" {
+        return Ok(Probe::Bare);
+    }
+    let root = PathBuf::from(display(root))
+        .canonicalize()
+        .map_err(|error| format!("Could not normalize repository root: {error}"))?;
+    if !root.is_dir() {
+        return Ok(Probe::Invalid(
+            "Git repository root is not a directory.".to_string(),
+        ));
+    }
+    Ok(Probe::Repository(root))
+}
+
+fn is_missing_repository(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr).contains("not a git repository")
+}
+
+fn has_git_metadata(path: &Path) -> bool {
+    path.ancestors()
+        .any(|ancestor| ancestor.join(".git").symlink_metadata().is_ok())
+}
+
+fn clean_git_environment() -> Command {
+    let mut git = Command::new(GIT);
+    for (key, _) in std::env::vars_os().filter(|(key, _)| key.as_bytes().starts_with(b"GIT_")) {
+        git.env_remove(key);
+    }
+    git.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
+    git
+}
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Serialize)]
 pub struct FileDiff {

@@ -58,6 +58,9 @@
   --worktree-modified-bg: #fbefd9;
   --worktree-staged-heading: #eff6f2;
   --worktree-action-hover: #dce8fb;
+  --library-canvas: #f0f3f7;
+  --library-project-stroke: #6997c8;
+  --library-project-side: #64af9e;
   --diff-added-fg: #1f5c3c;
   --diff-added-bg: #e9f7ed;
   --diff-added-line: #a4d8b4;

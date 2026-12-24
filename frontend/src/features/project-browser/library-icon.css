@@ -1,0 +1,6 @@
+.library-icon { display: block; width: 52px; height: 52px; flex: none; overflow: visible; pointer-events: none; }
+.library-symbol-start { stop-color: var(--library-project-stroke); }
+.library-symbol-end { stop-color: var(--library-project-side); }
+.library-folder-symbol { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.library-project-main, .library-project-side { fill: none; stroke-width: 40; stroke-linecap: round; }
+.library-project-main-node, .library-project-side-node { fill: var(--canvas); stroke-width: 32; }

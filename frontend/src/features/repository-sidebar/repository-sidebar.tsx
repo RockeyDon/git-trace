@@ -155,7 +155,7 @@ function RepositoryGroup({ kind, label, icon, state, store, historyOpen }: {
   </section>;
 }
 
-export function RepositorySidebar({ open, historyOpen = false }: { open: boolean; historyOpen?: boolean }) {
+export function RepositorySidebar({ open, historyOpen = false, projectName }: { open: boolean; historyOpen?: boolean; projectName?: string }) {
   const [store] = useState(() => createSidebarStore());
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => { store.setOpen(open); }, [open, store]);
@@ -167,7 +167,7 @@ export function RepositorySidebar({ open, historyOpen = false }: { open: boolean
   }, [store]);
   return <aside className="repository-sidebar" aria-label="仓库导航">
     <header className="repository-sidebar-header">
-      {state.info.data && <h1 title={state.info.data.path}>{state.info.data.name}</h1>}
+      {state.info.data && <h1 title={state.info.data.path}>{projectName ?? state.info.data.name}</h1>}
       <IconButton icon="repository" label="打开目录" onClick={() => { void invoke('open_repository_directory'); }} />
       {state.info.loading && !state.info.data && <span role="status">正在加载…</span>}
       {state.info.error && <div role="alert" className="repository-sidebar-error"><span>{state.info.error}</span>

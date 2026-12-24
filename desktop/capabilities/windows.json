@@ -1,0 +1,6 @@
+{
+  "identifier": "windows",
+  "description": "Allow project and browser windows to receive scoped application events",
+  "windows": ["main", "project-*"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

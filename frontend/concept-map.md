@@ -21,9 +21,9 @@
 - **更新**: 2026-12-21
 
 ### 工作台浮层
-- **入口**: `src/app/app.tsx` 的 `App`
+- **入口**: `src/app/app.tsx` 的 `ProjectWorkspace`
 - **描述**: 控制侧栏、文件状态、历史和命令的显示，相邻面板可拖拽并适配窄窗口。
-- **更新**: 2026-12-22
+- **更新**: 2026-12-23
 
 ### 仓库操作入口
 - **入口**: `src/features/repository-operations/provider.tsx`、`menu.ts`、各类操作表单
@@ -54,3 +54,13 @@
 - **入口**: `src/features/repository-sidebar/` 的 `RepositorySidebar`、`createSidebarStore`
 - **描述**: 按组懒加载分支、标签和贮藏，支持树形搜索、当前分支标识与展开时缓存刷新。
 - **更新**: 2026-12-22
+
+### 项目浏览器
+- **入口**: `src/features/project-browser/project-browser.tsx` 与 `library.ts`
+- **描述**: 按持久化网格呈现项目，提供面包屑、统一工具栏和定位拖拽，按实际内容确定滚动范围。
+- **更新**: 2026-12-24
+
+### 窗口入口
+- **入口**: `src/app/window-entry.tsx` 的 `App`
+- **描述**: 按后端窗口上下文挂载浏览器或项目工作台，接收项目更名和执行中关闭提示。
+- **更新**: 2026-12-23

@@ -9,10 +9,11 @@ import { hasTerminalDrag, readTerminalDrag, quoteTerminalText } from '../../shar
 import { ShellPicker } from './shell-picker';
 import { createTerminalSession, errorMessage, type Shell, type ShellList, type TerminalEvent, type TerminalState } from './terminal-session';
 import './command-panel.css';
+import { useTheme } from '../../theme/runtime';
 
 const ansiColors = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
 
-function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => void, onInputFull: () => void) {
+function terminalTheme(host: HTMLElement): ITheme {
   const styles = getComputedStyle(host);
   const token = (name: string) => styles.getPropertyValue(`--terminal-${name}`).trim();
   const theme: ITheme = { background: token('bg'), foreground: token('fg'), cursor: token('cursor'), selectionBackground: token('selection') };
@@ -21,9 +22,14 @@ function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => 
     const bright = `bright${color[0].toUpperCase()}${color.slice(1)}` as `bright${Capitalize<typeof color>}`;
     theme[bright] = token(`ansi-bright-${color}`);
   }
+  return theme;
+}
+
+function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => void, onInputFull: () => void) {
+  const styles = getComputedStyle(host);
   const terminal = new Terminal({
     fontFamily: styles.getPropertyValue('--font-mono').trim(), fontSize: Number.parseFloat(styles.fontSize),
-    theme, cursorBlink: true, scrollback: 5000, screenReaderMode: true,
+    theme: terminalTheme(host), cursorBlink: true, scrollback: 5000, screenReaderMode: true,
   });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
@@ -74,6 +80,7 @@ function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => 
 }
 
 export function CommandPanel({ open }: { open: boolean }) {
+  const { resolved } = useTheme();
   const headingId = useId();
   const host = useRef<HTMLDivElement>(null);
   const runtime = useRef<ReturnType<typeof createRuntime>>(null);
@@ -122,6 +129,10 @@ export function CommandPanel({ open }: { open: boolean }) {
     runtime.current = null;
     selection.current = undefined;
   }, []);
+
+  useLayoutEffect(() => {
+    if (runtime.current && host.current) runtime.current.terminal.options.theme = terminalTheme(host.current);
+  }, [resolved, open]);
 
   useLayoutEffect(() => {
     const element = host.current;

@@ -15,6 +15,7 @@ vi.mock('react', async importOriginal => ({
 }));
 
 vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn() }));
+vi.mock('../../theme/runtime', () => ({ useTheme: () => ({ resolved: 'light' }) }));
 
 beforeEach(() => {
   hooks.refs = [];

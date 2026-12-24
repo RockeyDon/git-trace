@@ -13,6 +13,7 @@ import { RepositoryOperationsProvider, RepositoryOperationBanner, type Target } 
 import { repositoryChanged } from '../shared/repository-events';
 import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
+import { ThemeControl } from '../theme/theme-control';
 
 export function ProjectWorkspace({ project }: { project: { id: string; name: string; path: string } }) {
   useEffect(() => {
@@ -82,6 +83,7 @@ function Workspace({ projectName }: { projectName: string }) {
     </div>
     </div>
     <footer className="dock-bar" aria-label="面板工具栏">
+      <ThemeControl above />
       <RepositoryOperationBanner />
       <div className="dock-buttons">
         <IconButton icon="sidebar" label="侧栏" aria-expanded={sidebarOpen} aria-controls="repository-sidebar" onClick={() => setSidebarOpen(value => !value)} />

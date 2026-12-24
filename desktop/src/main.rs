@@ -8,6 +8,7 @@ mod project_windows;
 mod repository;
 mod repository_locks;
 mod sidebar;
+mod theme;
 mod worktree_commands;
 mod worktrees;
 
@@ -163,6 +164,7 @@ fn main() {
         .manage(ProjectWindows::default())
         .manage(directory_picker::DirectoryPickerState::default())
         .setup(|app| {
+            theme::setup(app);
             let path = app.path().app_data_dir()?.join("projects.json");
             app.manage(project_library::LibraryState::new(path));
             let menu = tauri::menu::Menu::default(app.handle())?;
@@ -177,6 +179,7 @@ fn main() {
                 first.append(&project_browser)?;
             }
             app.set_menu(menu)?;
+            project_windows::create_project_browser(app.handle())?;
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -201,10 +204,15 @@ fn main() {
                         window.app_handle().exit(0);
                     }
                 }
+                tauri::WindowEvent::ThemeChanged(theme) => {
+                    theme::native_theme_changed(window, *theme)
+                }
                 _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
+            theme::theme_load,
+            theme::theme_save,
             project_windows::window_context,
             project_windows::project_open,
             project_windows::show_project_browser,

@@ -52,8 +52,13 @@
 
 ### 视觉规则
 - **入口**: `src/styles/colors.css`、`src/styles/typography.css`、`src/shared/panel-header.tsx`、`src/shared/icon-button.tsx`
-- **描述**: 集中管理语义颜色和文字层级，统一面板控件，图标提示按窗口边界定位。
-- **更新**: 2026-12-23
+- **描述**: 集中管理亮暗语义色与独立深色遮罩，启动根容器和加载错误页明确底色，统一面板控件和提示。
+- **更新**: 2026-12-24
+
+### 主题切换
+- **入口**: `src/theme/`，终端联动为 `src/features/commands/command-panel.tsx`
+- **描述**: 短按切换亮暗、长按选择三模式，监听全局配置与系统变化，实时更新已有终端颜色。
+- **更新**: 2026-12-24
 
 ### 仓库树形导航
 - **入口**: `src/features/repository-sidebar/` 的 `RepositorySidebar`、`createSidebarStore` 与 `virtual-list.ts`

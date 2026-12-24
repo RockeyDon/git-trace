@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 pub struct ProjectRuntime {
     pub repository: Repository,
@@ -268,8 +268,10 @@ fn open_project_window(window: WebviewWindow, id: String) -> Result<WindowContex
                 .emit("project-context-changed", context.clone())
                 .map_err(|error| error.to_string())?;
             existing.unminimize().map_err(|error| error.to_string())?;
-            existing.show().map_err(|error| error.to_string())?;
-            existing.set_focus().map_err(|error| error.to_string())?;
+            // A second open can arrive while the first document is still loading invisibly.
+            if existing.is_visible().map_err(|error| error.to_string())? {
+                existing.set_focus().map_err(|error| error.to_string())?;
+            }
             return Ok(context);
         }
         return Err("The project window is closing. Try again.".to_string());
@@ -288,11 +290,10 @@ fn open_project_window(window: WebviewWindow, id: String) -> Result<WindowContex
     let title = format!("{} — GitTrace", entry.name);
     windows.insert(label.clone(), entry);
     drop(windows);
-    let result = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    let result = crate::theme::window_builder(&app, &label)
         .title(title)
         .inner_size(1360.0, 880.0)
         .min_inner_size(900.0, 580.0)
-        .disable_drag_drop_handler()
         .build();
     match result {
         Ok(created) => {
@@ -311,7 +312,6 @@ fn open_project_window(window: WebviewWindow, id: String) -> Result<WindowContex
             created
                 .emit("project-context-changed", context.clone())
                 .map_err(|error| error.to_string())?;
-            created.set_focus().map_err(|error| error.to_string())?;
             Ok(context)
         }
         Err(error) => {
@@ -325,17 +325,23 @@ fn open_project_window(window: WebviewWindow, id: String) -> Result<WindowContex
 pub fn show_project_browser(app: tauri::AppHandle) -> Result<(), String> {
     let window = match app.get_webview_window("main") {
         Some(window) => window,
-        None => WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
-            .title("GitTrace")
-            .inner_size(1000.0, 720.0)
-            .min_inner_size(720.0, 480.0)
-            .disable_drag_drop_handler()
-            .build()
-            .map_err(|error| error.to_string())?,
+        None => return create_project_browser(&app),
     };
     window.unminimize().map_err(|error| error.to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())
+    if window.is_visible().map_err(|error| error.to_string())? {
+        window.set_focus().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn create_project_browser(app: &tauri::AppHandle) -> Result<(), String> {
+    crate::theme::window_builder(app, "main")
+        .title("GitTrace")
+        .inner_size(1000.0, 720.0)
+        .min_inner_size(720.0, 480.0)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

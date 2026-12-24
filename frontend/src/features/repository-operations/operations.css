@@ -12,7 +12,7 @@
   font-size: var(--font-size-label);
   line-height: 1.5;
 }
-.operation-dialog::backdrop { background: color-mix(in srgb, var(--tooltip-bg) 29%, transparent); }
+.operation-dialog::backdrop { background: var(--dialog-backdrop); }
 .operation-dialog-content { display: grid; gap: 14px; padding: 18px; }
 .operation-dialog header { min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .operation-dialog h2 { margin: 0; font-size: var(--font-size-heading); line-height: 1.4; font-weight: var(--font-weight-semibold); }

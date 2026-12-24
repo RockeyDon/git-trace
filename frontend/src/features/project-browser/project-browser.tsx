@@ -12,6 +12,7 @@ import { WorktreeDialog, type WorktreeDialogState } from './worktree-dialog';
 import { loadWorktreeStatuses, type WorktreeStatus } from './worktree';
 import { ProjectDialog } from './project-dialog';
 import './project-browser.css';
+import { ThemeControl } from '../../theme/theme-control';
 
 type Action = 'create' | 'add' | 'open' | 'rename' | 'delete' | 'worktree-create' | 'worktree-remove';
 type Menu = { x: number; y: number; entry?: LibraryEntry; trigger: HTMLElement };
@@ -290,6 +291,7 @@ export function ProjectBrowser() {
             position: firstEmptyPosition(library, current?.parentId ?? null) }); }} />
         <IconButton icon="folderPlus" label="新建文件夹" disabled={busy || !library} onClick={() => choose('create')} />
         <IconButton icon="repository" label="新建项目" disabled={busy || !library} onClick={() => choose('add')} />
+        <ThemeControl />
       </div>
     </header>
     {error && <div className="project-browser-error" role="alert"><span>{error}</span>

@@ -1,4 +1,5 @@
 pub mod branches;
+mod commits;
 pub mod context;
 #[cfg(test)]
 mod identity_tests;
@@ -250,6 +251,8 @@ impl OperationsState {
                 context: self.remember(repo, before)?,
                 changed: false,
                 stale: Some(true),
+                commit_oid: None,
+                commit_outcome_uncertain: None,
             });
         };
         if path != repo.root || fingerprint != before.fingerprint {
@@ -260,6 +263,8 @@ impl OperationsState {
                 context: self.remember(repo, before)?,
                 changed: true,
                 stale: Some(true),
+                commit_oid: None,
+                commit_outcome_uncertain: None,
             });
         }
         self.snapshots
@@ -274,11 +279,17 @@ impl OperationsState {
             Some((token.to_string(), cancellation.clone()));
         let active = ActiveOperation(self);
         progress("Starting Git operation…".to_string());
+        if request.kind == OperationKind::Commit {
+            return self.execute_commit(repo, request, before, files, progress, cancellation);
+        }
         let result = runner::with_cancellation(cancellation, || {
             if requires_identity(request) {
                 self.validate_identity(repo)?;
             }
             match request.kind {
+                OperationKind::Commit => {
+                    unreachable!("Commit is handled before the operation dispatch")
+                }
                 OperationKind::Checkout
                 | OperationKind::Track
                 | OperationKind::Rename
@@ -340,6 +351,8 @@ impl OperationsState {
                     context: self.remember(repo, after)?,
                     changed,
                     stale: None,
+                    commit_oid: None,
+                    commit_outcome_uncertain: None,
                 })
             }
             Err(error) => Ok(OperationResult {
@@ -350,6 +363,8 @@ impl OperationsState {
                 context: before.context,
                 changed: true,
                 stale: None,
+                commit_oid: None,
+                commit_outcome_uncertain: None,
             }),
         }
     }

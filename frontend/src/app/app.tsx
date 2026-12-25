@@ -43,6 +43,19 @@ function Workspace({ projectName }: { projectName: string }) {
   const [weights, setWeights] = useState<PanelWeights>({ status: 1, history: 1.2, commands: 1 });
   const [surface, size] = useElementSize();
   const historyStore = useHistoryWorkspace();
+  useEffect(() => {
+    let frame = 0;
+    const revealIdentity = () => {
+      setStatusOpen(true);
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => window.dispatchEvent(new Event('identity-reveal')));
+    };
+    window.addEventListener('identity-open', revealIdentity);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('identity-open', revealIdentity);
+    };
+  }, []);
   const opened: Record<PanelId, boolean> = { status: statusOpen, history: historyOpen, commands: commandsOpen };
   const panels: { id: PanelId; label: string; elementId: string; content: ReactNode }[] = [
     { id: 'status', label: '文件状态', elementId: 'dock-file-status', content: <FileStatusPanel open={statusOpen} /> },
@@ -85,7 +98,7 @@ function Workspace({ projectName }: { projectName: string }) {
     </div>
     </div>
     <footer className="dock-bar" aria-label="面板工具栏">
-      <div className="dock-account"><ThemeControl above /><IdentityControl /></div>
+      <ThemeControl above />
       <RepositoryOperationBanner />
       <div className="dock-buttons">
         <IconButton icon="sidebar" label="侧栏" aria-expanded={sidebarOpen} aria-controls="repository-sidebar" onClick={() => setSidebarOpen(value => !value)} />

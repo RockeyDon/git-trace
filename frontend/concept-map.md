@@ -47,8 +47,8 @@
 
 ### 文件状态面板
 - **入口**: `src/features/file-status/file-status-panel.tsx` 的 `FileStatusPanel`、`file-status-store.ts` 的 `createFileStatusStore`
-- **描述**: 同一视口虚拟渲染暂存分组，保留焦点行和完整键盘顺序，隐藏释放数据，重开恢复文件选择。
-- **更新**: 2026-12-24
+- **描述**: 暂存分组按视口分区虚拟渲染，提交区左下展示分支与计数，输入区内提交并按快照校验。
+- **更新**: 2026-12-25
 
 ### 视觉规则
 - **入口**: `src/styles/colors.css`、`src/styles/typography.css`、`src/shared/panel-header.tsx`、`src/shared/icon-button.tsx`
@@ -91,6 +91,6 @@
 - **更新**: 2026-12-24
 
 ### 提交身份管理
-- **入口**: `src/identity/identity-control.tsx`、`provider.tsx` 与 `store.ts`
-- **描述**: 底栏显示实际姓名邮箱，支持确认、增删和切换，轮询外部变化，同步窗口并校验删除确认版本。
+- **入口**: `src/identity/identity-control.tsx`、`avatar.ts`、`provider.tsx` 与 `store.ts`
+- **描述**: 提交区以首个汉字或全部大写字母生成亮暗头像，姓名邮箱单次呈现，图标切换并支持增删同步。
 - **更新**: 2026-12-25

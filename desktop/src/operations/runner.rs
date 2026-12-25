@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 
 pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
@@ -35,6 +36,10 @@ impl Cancellation {
             .lock()
             .map_err(|_| "Cancellation state is unavailable.")?;
         state.cancelled = true;
+        Self::signal_group(&state)
+    }
+
+    fn signal_group(state: &CancellationState) -> Result<(), String> {
         if let Some(group) = state.process_group {
             match killpg(Pid::from_raw(group as i32), Signal::SIGKILL) {
                 Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
@@ -44,11 +49,31 @@ impl Cancellation {
         Ok(())
     }
 
+    fn repeat_cancel(&self) -> Result<(), String> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| "Cancellation state is unavailable.")?;
+        if state.cancelled {
+            Self::signal_group(&state)?;
+        }
+        Ok(())
+    }
+
     fn is_cancelled(&self) -> bool {
         self.state
             .lock()
             .map(|state| state.cancelled)
             .unwrap_or(true)
+    }
+}
+
+fn monitor_cancellation(cancellation: &Cancellation, stop: Receiver<()>) -> Result<(), String> {
+    loop {
+        match stop.recv_timeout(std::time::Duration::from_millis(10)) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Timeout) => cancellation.repeat_cancel()?,
+        }
     }
 }
 
@@ -139,7 +164,25 @@ pub fn run(
     input: Option<&[u8]>,
     progress: &Progress,
 ) -> Result<Vec<u8>, String> {
-    run_inner(repo, args, input, progress, None)
+    run_inner(repo, args, input, progress, None, None)
+}
+
+pub fn run_commit(
+    repo: &Repository,
+    input: &[u8],
+    progress: &Progress,
+    reflog_action: &str,
+    identity: &crate::identity::IdentitySnapshot,
+) -> Result<Vec<u8>, String> {
+    let args = ["commit", "--file=-"].map(OsString::from);
+    run_inner(
+        repo,
+        &args,
+        Some(input),
+        progress,
+        None,
+        Some((reflog_action, identity)),
+    )
 }
 
 pub fn run_with_index(
@@ -149,7 +192,7 @@ pub fn run_with_index(
     progress: &Progress,
     index: &std::path::Path,
 ) -> Result<Vec<u8>, String> {
-    run_inner(repo, args, input, progress, Some(index))
+    run_inner(repo, args, input, progress, Some(index), None)
 }
 
 fn run_inner(
@@ -158,10 +201,19 @@ fn run_inner(
     input: Option<&[u8]>,
     progress: &Progress,
     index: Option<&std::path::Path>,
+    commit: Option<(&str, &crate::identity::IdentitySnapshot)>,
 ) -> Result<Vec<u8>, String> {
     let mut command = repo.git();
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
+    }
+    if let Some((action, identity)) = commit {
+        command
+            .env("GIT_REFLOG_ACTION", action)
+            .env("GIT_AUTHOR_NAME", &identity.name)
+            .env("GIT_AUTHOR_EMAIL", &identity.email)
+            .env("GIT_COMMITTER_NAME", &identity.name)
+            .env("GIT_COMMITTER_EMAIL", &identity.email);
     }
     // Interactive operations use the user's identity, credential helpers, hooks and transport configuration.
     command
@@ -214,6 +266,12 @@ fn execute_command(
     let mut stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take();
     std::thread::scope(|scope| {
+        let (stop_cancellation, cancellation_stopped) = mpsc::channel();
+        // A hook can fork while the first group signal is delivered. Keep terminating late members
+        // until inherited streams close, while the unreaped leader still reserves the group ID.
+        let monitor = cancellation.as_ref().map(|cancellation| {
+            scope.spawn(move || monitor_cancellation(cancellation, cancellation_stopped))
+        });
         let writer = scope.spawn(move || -> Result<(), String> {
             if let (Some(mut stdin), Some(input)) = (stdin, input) {
                 stdin
@@ -267,9 +325,18 @@ fn execute_command(
         let diagnostics = diagnostics
             .join()
             .map_err(|_| "Git diagnostic worker failed.".to_string());
+        let _ = stop_cancellation.send(());
+        let monitor_result = monitor
+            .map(|monitor| {
+                monitor
+                    .join()
+                    .map_err(|_| "Git cancellation worker failed.".to_string())?
+            })
+            .transpose();
         // Retain the unreaped leader and registered group until inherited streams close.
         let status = wait_child(&mut child, cancellation.as_deref());
         read_result?;
+        monitor_result?;
         let status = status?;
         if !status.success()
             && cancellation
@@ -352,6 +419,43 @@ mod tests {
         assert!(execute_command(command, None, &quiet(), Some(cancellation))
             .unwrap_err()
             .contains("cancelled"));
+    }
+
+    #[test]
+    fn cancellation_monitor_kills_late_members_before_reaping_the_group_leader() {
+        let mut leader = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = leader.id();
+        let cancellation = Cancellation {
+            state: Mutex::new(CancellationState {
+                cancelled: false,
+                process_group: Some(group),
+            }),
+        };
+        cancellation.cancel().unwrap();
+        // A child forked around the initial killpg can join the still-unreaped group after that signal.
+        let mut late_member = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(group as i32)
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            let (stop, stopped) = mpsc::channel();
+            let monitor = scope.spawn(|| monitor_cancellation(&cancellation, stopped));
+            let status = late_member.wait().unwrap();
+            stop.send(()).unwrap();
+            monitor.join().unwrap().unwrap();
+            assert!(!status.success());
+        });
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!wait_child(&mut leader, Some(&cancellation))
+            .unwrap()
+            .success());
+        assert!(cancellation.state.lock().unwrap().process_group.is_none());
     }
 
     #[test]

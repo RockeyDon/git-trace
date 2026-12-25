@@ -63,6 +63,31 @@ struct Snapshot {
 }
 
 impl FileStatusState {
+    pub(crate) fn verify_commit_snapshot(
+        &self,
+        repository: &Repository,
+        snapshot_id: &str,
+    ) -> Result<(), String> {
+        let state = self.lock()?;
+        let snapshot = state
+            .snapshot
+            .as_ref()
+            .filter(|_| snapshot_id == state.generation.to_string())
+            .ok_or("文件状态已变化，请核对刷新后的暂存内容再提交。")?;
+        snapshot.verify(repository)?;
+        if snapshot.items.iter().any(|item| item.status == b'U') {
+            return Err("存在未解决的冲突，请解决并暂存后再提交。".into());
+        }
+        if !snapshot
+            .items
+            .iter()
+            .any(|item| item.group == Group::Staged)
+        {
+            return Err("没有已暂存的改动，请先暂存要提交的文件。".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolve_operation(
         &self,
         repository: &Repository,

@@ -12,8 +12,8 @@
 
 ### 文件状态与暂存
 - **入口**: `desktop/src/file_status.rs` 与 `frontend/src/features/file-status/file-status-panel.tsx`
-- **描述**: 有界读取工作区和暂存快照，虚拟显示分组变更，按原快照验证并执行逐文件暂存操作。
-- **更新**: 2026-12-24
+- **描述**: 按视口分开虚拟展示暂存分组，按快照暂存和提交，编辑区内提交并显示实际身份及分支计数。
+- **更新**: 2026-12-25
 
 ### 仓库操作
 - **入口**: `desktop/src/operations/` 与 `frontend/src/features/repository-operations/`
@@ -67,10 +67,10 @@
 
 ### 提交身份与仓库绑定
 - **入口**: `desktop/src/identity/` 与 `frontend/src/identity/`
-- **描述**: 管理姓名邮箱，按共享仓库记忆身份，原子写入 Git 配置，校验实际身份并同步窗口。
+- **描述**: 管理姓名邮箱，按共享仓库记忆身份，原子写入 Git 配置，以亮暗文字头像呈现并同步窗口。
 - **更新**: 2026-12-25
 
 ### 仓库操作身份校验
 - **入口**: `desktop/src/operations/mod.rs` 与 `frontend/src/features/repository-operations/dialog.tsx`
-- **描述**: 操作确认显示身份，身份变化使快照过期，产生身份对象前在共享写锁内重新校验。
+- **描述**: 普通提交与其他身份相关操作在共享写锁内校验已确认的姓名邮箱及操作快照。
 - **更新**: 2026-12-25

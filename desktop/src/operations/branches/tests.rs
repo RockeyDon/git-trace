@@ -93,6 +93,8 @@ impl Fixture {
             set_upstream: false,
             annotated: false,
             message: None,
+            identity_revision: None,
+            status_snapshot: None,
             mainline: None,
             reset_mode: None,
             include_untracked: true,

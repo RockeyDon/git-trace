@@ -14,6 +14,8 @@ import { createFileStatusStore, entryPath, statusLabel } from './file-status-sto
 import { STATUS_HEADING_HEIGHT, STATUS_ROW_HEIGHT, statusGroupLayout, statusRowWindow } from './file-status-window';
 import { nextStatusFocus, type StatusFocus } from './file-status-focus';
 import type { Entry } from './file-status-store';
+import { useIdentity } from '../../identity/provider';
+import { IdentityControl } from '../../identity/identity-control';
 import './file-status.css';
 
 const statusIcons: Record<string, IconName> = { A: 'stage', D: 'unstage', M: 'edit', T: 'edit', R: 'rename', C: 'copy' };
@@ -21,6 +23,14 @@ const statusIcons: Record<string, IconName> = { A: 'stage', D: 'unstage', M: 'ed
 export function FileStatusPanel({ open }: { open: boolean }) {
   const [store] = useState(() => createFileStatusStore());
   const operations = useRepositoryOperations();
+  const identity = useIdentity();
+  const [message, setMessage] = useState('');
+  const [composerHeight, setComposerHeight] = useState(210);
+  const [commitError, setCommitError] = useState<string | null>(null);
+  const [commitNotice, setCommitNotice] = useState<string | null>(null);
+  const [commitProgress, setCommitProgress] = useState<string | null>(null);
+  const [uncertain, setUncertain] = useState(false);
+  const draftIdentityRevision = useRef<string | null>(null);
   const [repositoryPath, setRepositoryPath] = useState<string>();
   useLayoutEffect(() => {
     let active = true;
@@ -34,7 +44,7 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   const [list, listSize] = useElementSize<HTMLDivElement>(open && Boolean(state.snapshot?.entries.length));
   const [scrollTop, setScrollTop] = useState(0);
   const revealedSelection = useRef<string | null>(null);
-  const statusGroups = useMemo(() => statusGroupLayout(state.snapshot?.entries ?? []), [state.snapshot?.entries]);
+  const statusGroups = useMemo(() => statusGroupLayout(state.snapshot?.entries ?? [], listSize.height), [state.snapshot?.entries, listSize.height]);
   const orderedEntries = useMemo(() => statusGroups.flatMap(group => group.entries), [statusGroups]);
   const [focusedEntry, setFocusedEntry] = useState<Entry | null>(null);
   const pendingFocus = useRef<StatusFocus | null>(null);
@@ -79,11 +89,55 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     window.addEventListener('gittrace:repository-changed', refresh);
     return () => window.removeEventListener('gittrace:repository-changed', refresh);
   }, [open, store]);
+  useLayoutEffect(() => {
+    if (message.trim() && draftIdentityRevision.current === null && identity.state?.revision && !identity.loading) {
+      draftIdentityRevision.current = identity.state.revision;
+    }
+  }, [identity.loading, identity.state?.revision, message]);
 
   if (!open) return null;
   const { snapshot, selected, loading, operation, loadError, actionError, diff } = state;
   const busy = loading || operation !== null;
   const unavailable = busy || operations.busy || loadError !== null;
+  const staged = snapshot?.entries.filter(entry => entry.group === 'staged').length ?? 0;
+  const identityRevision = identity.state?.status === 'confirmed' ? identity.state.revision : null;
+  const identityReady = !identity.loading && !identity.busy && !identity.error && identityRevision
+    && operations.context?.identity?.revision === identityRevision && !operations.context.identityIssue;
+  const canCommit = Boolean(message.trim() && staged && snapshot?.snapshotId && identityReady)
+    && !unavailable && !operations.busy && Boolean(operations.context) && !operations.context?.state
+    && !operations.context?.conflicts && !uncertain;
+  const identityChanged = Boolean(draftIdentityRevision.current && identity.state?.revision
+    && draftIdentityRevision.current !== identity.state.revision && message.trim());
+
+  async function submitCommit() {
+    if (!canCommit || !snapshot || !identityRevision) return;
+    const submitted = message;
+    setCommitError(null);
+    setCommitNotice(null);
+    setCommitProgress('正在创建提交…');
+    try {
+      const result = await operations.commit(submitted, identityRevision, snapshot.snapshotId);
+      if (!result) return;
+      if (result.commitOid) {
+        setMessage(current => {
+          if (current !== submitted) return current;
+          draftIdentityRevision.current = null;
+          return '';
+        });
+        setUncertain(false);
+        setCommitError(result.message && !result.success ? result.message : null);
+        setCommitNotice(result.message || `已创建提交 ${result.commitOid.slice(0, 8)}`);
+        setCommitProgress(null);
+        return;
+      }
+      if (result.commitOutcomeUncertain) setUncertain(true);
+      setCommitError(result.message);
+    } catch (failure) {
+      setCommitError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setCommitProgress(null);
+    }
+  }
 
   function focusRow(target: StatusFocus) {
     const entry = orderedEntries[target.index];
@@ -136,7 +190,8 @@ export function FileStatusPanel({ open }: { open: boolean }) {
       {actionError !== null && <p>{actionError}</p>}
       {loadError !== null && <p>无法读取文件状态：{loadError}</p>}
     </div>}
-    {snapshot?.entries.length ? <div className="worktree-body" style={{ '--worktree-list-width': width ? `${listWidth}px` : '38%' } as CSSProperties}>
+    <div className="worktree-upper">{snapshot?.entries.length ? <div className="worktree-body"
+      style={{ '--worktree-list-width': width ? `${listWidth}px` : '38%' } as CSSProperties}>
       <div ref={list} className="panel-scroll worktree-list" aria-label="变更文件" aria-busy={busy}
         onKeyDown={moveFocus}
         onFocusCapture={event => {
@@ -145,14 +200,14 @@ export function FileStatusPanel({ open }: { open: boolean }) {
         }}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedEntry(null); }}
         onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
-        {statusGroups.map(({ group, label, entries, rowOffset }) => {
+        {statusGroups.map(({ group, label, entries, rowOffset, height }) => {
           const { start, end } = statusRowWindow(entries.length, rowOffset, scrollTop, listSize.height);
           const indices = Array.from({ length: end - start }, (_, index) => start + index);
           const pinned = focusedEntry?.group === group ? entries.findIndex(entry => entry.path === focusedEntry.path) : -1;
           if (pinned >= 0 && (pinned < start || pinned >= end)) indices.push(pinned);
           indices.sort((a, b) => a - b);
           const groupStart = group === 'staged' ? 0 : statusGroups[0].entries.length;
-          return <section key={group} className="worktree-group" data-group={group} aria-label={label}>
+          return <section key={group} className="worktree-group" data-group={group} aria-label={label} style={{ minHeight: height }}>
             <h3 className="worktree-group-heading"><Icon name={group === 'staged' ? 'check' : 'edit'} />
               {label}<span className="panel-count">{entries.length}</span>
               {group === 'unstaged' && <IconButton icon="stash" label="贮藏未暂存改动" disabled={unavailable || !entries.length}
@@ -214,6 +269,54 @@ export function FileStatusPanel({ open }: { open: boolean }) {
       </section>
     </div> : <div className="panel-message" role="status">
       {loading || loadError !== null ? null : snapshot ? '无变更' : '读取中…'}
-    </div>}
+    </div>}</div>
+    <ResizeHandle axis="y" className="commit-composer-handle" label="调整文件状态与提交编辑器高度"
+      min={Math.min(220, Math.max(120, size.height * .42))}
+      max={Math.max(Math.min(220, Math.max(120, size.height * .42)), size.height - 200)} value={Math.max(120, size.height - composerHeight)}
+      onChange={value => setComposerHeight(Math.max(200, size.height - value))} />
+    <section className="commit-composer" aria-label="创建提交" style={{ '--commit-composer-height': `${composerHeight}px` } as CSSProperties}>
+      <div className="commit-identity-column">
+        <IdentityControl composer />
+        {identityChanged && <p className="commit-identity-changed" role="status">提交身份已变化，请核对当前身份后提交。</p>}
+        {identity.state?.status === 'confirmed' && !identityReady && !identity.loading && !identity.busy && !identity.error
+          && <p className="commit-identity-changed" role="status">正在同步仓库身份状态…</p>}
+        <div className="commit-repository-meta">
+          <span className="commit-branch">{operations.context?.currentBranch
+            ? operations.context.currentBranch.replace(/^refs\/heads\//, '')
+            : operations.context ? operations.context.head ? '游离 HEAD' : '尚无提交' : '未读取分支'}</span>
+          <span>{staged} 项已暂存</span>
+        </div>
+      </div>
+      <div className="commit-message-column">
+        <label htmlFor={`${heading}-message`}>提交说明</label>
+        <div className="commit-message-editor">
+          <textarea id={`${heading}-message`} aria-label="提交说明" value={message} spellCheck={false}
+            disabled={operations.busy} onChange={event => {
+              if (!message && event.target.value) draftIdentityRevision.current = identity.state?.revision ?? '';
+              if (!event.target.value) draftIdentityRevision.current = null;
+              setMessage(event.target.value);
+              setCommitError(null);
+              setCommitNotice(null);
+            }}
+            onKeyDown={event => { if (event.key === 'Enter' && event.metaKey && !event.nativeEvent.isComposing) {
+              event.preventDefault(); void submitCommit();
+             } }} placeholder="输入提交说明…" />
+          <button type="button" className="commit-submit" disabled={!canCommit} onClick={() => void submitCommit()}>提交</button>
+        </div>
+        <div className="commit-execution">
+          {operations.committing && <span role="status">{operations.progress.at(-1) ?? commitProgress}</span>}
+          {operations.committing && operations.progress.length > 0 && <button type="button" className="commit-cancel"
+            onClick={() => void operations.cancelExecution()}>取消提交</button>}
+          {operations.cancellation?.phase === 'warning' && <span role="alert">{operations.cancellation.message}</span>}
+        </div>
+        {commitNotice && <div className="commit-notice" role="status">{commitNotice}</div>}
+        {(commitError || uncertain) && <div className="commit-feedback" role="alert">
+          <span>{uncertain ? `${commitError ?? '提交结果未确认。'} 请检查最新提交后再决定是否重试。` : commitError}</span>
+          {uncertain && <button type="button" disabled={operations.busy} onClick={() => {
+            setUncertain(false); setCommitError(null); void store.poll(); void operations.reloadContext();
+          }}>已检查历史，允许再次提交</button>}
+        </div>}
+      </div>
+    </section>
   </section>;
 }

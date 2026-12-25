@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum OperationKind {
+    Commit,
     Checkout,
     Pull,
     Merge,
@@ -68,6 +69,8 @@ pub struct OperationRequest {
     #[serde(default)]
     pub annotated: bool,
     pub message: Option<String>,
+    pub identity_revision: Option<String>,
+    pub status_snapshot: Option<String>,
     pub mainline: Option<u32>,
     pub reset_mode: Option<String>,
     #[serde(default = "default_true")]
@@ -125,6 +128,10 @@ pub struct OperationResult {
     pub changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_oid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_outcome_uncertain: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -89,3 +89,8 @@
 - **入口**: `src/shared/outside-interaction.ts`、`context-menu.tsx` 与 `repository-operations/form-controls.tsx`
 - **描述**: 统一点外按下、松开及点击判断，关联 Portal 所属关系，处理菜单和下拉框焦点、关闭与搜索。
 - **更新**: 2026-12-24
+
+### 提交身份管理
+- **入口**: `src/identity/identity-control.tsx`、`provider.tsx` 与 `store.ts`
+- **描述**: 底栏显示实际姓名邮箱，支持确认、增删和切换，轮询外部变化，同步窗口并校验删除确认版本。
+- **更新**: 2026-12-25

@@ -44,6 +44,8 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
   const branchMoved = context && target?.oid && (target.kind === 'localBranch' || target.kind === 'remoteBranch')
     && context.branches.find(branch => branch.name === target.name)?.oid !== target.oid;
   const showForm = context && !conflict && !branchMoved && !dialog.requiresReselection;
+  const usesIdentity = ['pull', 'merge', 'rebase', 'revert', 'continue', 'createStash', 'createTag'].includes(kind)
+    || (kind === 'discard' && target?.group === 'staged');
   const cancelAction = <button ref={cancel} className="operation-button" type="button" onClick={busy ? onCancelExecution : onClose}
     disabled={busy && (cancellation?.phase === 'requesting' || cancellation?.phase === 'accepted')}>
     {busy ? cancellation?.phase === 'accepted' ? '等待结束…' : cancellation?.phase === 'requesting' ? '正在请求取消…' : '取消执行' : error ? '关闭' : '取消'}
@@ -68,6 +70,16 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
         </div>}
         {target?.label && target.label !== target.name && <p className="operation-target-label" title={target.label}>{target.label}</p>}
       </header>
+      {usesIdentity && context?.identity && <p className="operation-note">
+        提交身份 · {context.identity.name} &lt;{context.identity.email}&gt;
+      </p>}
+      {usesIdentity && context?.identityIssue && <div className="operation-note" data-danger>
+        <p>{context.identityIssue}</p>
+        <button className="operation-button" type="button" disabled={busy} onClick={() => {
+          onClose();
+          window.dispatchEvent(new Event('identity-open'));
+        }}>选择提交身份</button>
+      </div>}
       {error && <p className="operation-note" data-danger role="alert">{error}</p>}
       {context ? conflict ? <p className="operation-note" data-danger>当前有尚未完成的操作，请先继续或中止该操作。</p>
         : branchMoved || dialog.requiresReselection ? <p className="operation-note" data-danger>请关闭此窗口，在刷新后的列表中重新选择目标。</p>

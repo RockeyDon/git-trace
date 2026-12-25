@@ -339,6 +339,8 @@ pub(crate) fn capture(repo: &Repository) -> Result<Snapshot, String> {
             conflicts,
             remotes,
             branches,
+            identity_issue: None,
+            identity: None,
         },
         fingerprint: format!("{:016x}", hash.finish()),
     })

@@ -14,6 +14,8 @@ import { repositoryChanged } from '../shared/repository-events';
 import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
 import { ThemeControl } from '../theme/theme-control';
+import { IdentityProvider } from '../identity/provider';
+import { IdentityControl } from '../identity/identity-control';
 
 export function ProjectWorkspace({ project }: { project: { id: string; name: string; path: string } }) {
   useEffect(() => {
@@ -26,9 +28,9 @@ export function ProjectWorkspace({ project }: { project: { id: string; name: str
     return () => { active = false; unlisten?.(); };
   }, []);
   const openFile = (target: Target) => invoke<void>('open_worktree_file', { snapshotId: target.snapshotId, entryId: target.entryId });
-  return <RepositoryOperationsProvider repository={project.path} onRefresh={repositoryChanged} onOpenFile={openFile}>
+  return <IdentityProvider><RepositoryOperationsProvider repository={project.path} onRefresh={repositoryChanged} onOpenFile={openFile}>
     <Workspace projectName={project.name} />
-  </RepositoryOperationsProvider>;
+  </RepositoryOperationsProvider></IdentityProvider>;
 }
 
 function Workspace({ projectName }: { projectName: string }) {
@@ -83,7 +85,7 @@ function Workspace({ projectName }: { projectName: string }) {
     </div>
     </div>
     <footer className="dock-bar" aria-label="面板工具栏">
-      <ThemeControl above />
+      <div className="dock-account"><ThemeControl above /><IdentityControl /></div>
       <RepositoryOperationBanner />
       <div className="dock-buttons">
         <IconButton icon="sidebar" label="侧栏" aria-expanded={sidebarOpen} aria-controls="repository-sidebar" onClick={() => setSidebarOpen(value => !value)} />

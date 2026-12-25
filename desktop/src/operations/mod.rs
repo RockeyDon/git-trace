@@ -1,5 +1,7 @@
 pub mod branches;
 pub mod context;
+#[cfg(test)]
+mod identity_tests;
 pub mod integrate;
 pub mod remotes;
 pub mod runner;
@@ -67,6 +69,7 @@ pub struct OperationsState {
     order: Mutex<VecDeque<String>>,
     sequence: AtomicU64,
     active: Mutex<Option<(String, Arc<runner::Cancellation>)>>,
+    identity: Option<crate::identity::IdentityStore>,
 }
 
 struct ActiveOperation<'a>(&'a OperationsState);
@@ -90,6 +93,38 @@ impl OperationsState {
             shared_mutation: crate::repository_locks::for_repository(repository)?,
             ..Self::default()
         })
+    }
+
+    pub fn with_identity(mut self, identity: crate::identity::IdentityStore) -> Self {
+        self.identity = Some(identity);
+        self
+    }
+
+    fn capture(&self, repo: &Repository) -> Result<context::Snapshot, String> {
+        let mut snapshot = context::capture(repo)?;
+        if let Some(identity) = &self.identity {
+            snapshot.fingerprint.push(':');
+            match crate::identity::inspect(repo, identity) {
+                Ok(state) => {
+                    snapshot.fingerprint.push_str(&state.revision);
+                    snapshot.context.identity_issue = state.issue;
+                    snapshot.context.identity = state.identity;
+                }
+                Err(error) => {
+                    snapshot.fingerprint.push_str("identity-error:");
+                    snapshot.fingerprint.push_str(&error);
+                    snapshot.context.identity_issue = Some(error);
+                }
+            }
+        }
+        Ok(snapshot)
+    }
+
+    fn validate_identity(&self, repo: &Repository) -> Result<(), String> {
+        if let Some(identity) = &self.identity {
+            crate::identity::validate(repo, identity)?;
+        }
+        Ok(())
     }
 
     pub fn cancel(&self, token: &str) -> Result<bool, String> {
@@ -166,7 +201,7 @@ impl OperationsState {
 
     pub fn context(&self, repo: &Repository) -> Result<Context, String> {
         let _guard = self.mutation_guard()?;
-        self.remember(repo, context::capture(repo)?)
+        self.remember(repo, self.capture(repo)?)
     }
 
     #[cfg(test)]
@@ -206,7 +241,7 @@ impl OperationsState {
             .map_err(|_| "Operation snapshots are unavailable.".to_string())?
             .get(token)
             .cloned();
-        let mut before = context::capture(repo)?;
+        let mut before = self.capture(repo)?;
         before.context.token = token.to_string();
         let Some((path, fingerprint)) = saved else {
             return Ok(OperationResult {
@@ -239,52 +274,64 @@ impl OperationsState {
             Some((token.to_string(), cancellation.clone()));
         let active = ActiveOperation(self);
         progress("Starting Git operation…".to_string());
-        let result = runner::with_cancellation(cancellation, || match request.kind {
-            OperationKind::Checkout
-            | OperationKind::Track
-            | OperationKind::Rename
-            | OperationKind::DeleteBranch
-            | OperationKind::DeleteTag
-            | OperationKind::CreateTag => {
-                branches::execute(repo, request, &before.context, progress)
+        let result = runner::with_cancellation(cancellation, || {
+            if requires_identity(request) {
+                self.validate_identity(repo)?;
             }
-            OperationKind::Pull
-            | OperationKind::Push
-            | OperationKind::Fetch
-            | OperationKind::DeleteRemoteBranch => {
-                remotes::execute(repo, request, &before.context, progress)
-            }
-            OperationKind::Merge
-            | OperationKind::Rebase
-            | OperationKind::Revert
-            | OperationKind::Reset
-            | OperationKind::Continue
-            | OperationKind::Abort => integrate::execute(repo, request, &before.context, progress),
-            OperationKind::CreateStash | OperationKind::ApplyStash | OperationKind::DeleteStash => {
-                stashes::execute(repo, request, &before.context, progress)
-            }
-            OperationKind::Discard => (|| {
-                let files = files.ok_or("File status state is unavailable.")?;
-                let target = request.target.as_ref().ok_or("Select a file to discard.")?;
-                if target.kind != types::TargetKind::File {
-                    return Err("Discard requires a file target.".to_string());
+            match request.kind {
+                OperationKind::Checkout
+                | OperationKind::Track
+                | OperationKind::Rename
+                | OperationKind::DeleteBranch
+                | OperationKind::DeleteTag
+                | OperationKind::CreateTag => {
+                    branches::execute(repo, request, &before.context, progress)
                 }
-                let snapshot = target
-                    .snapshot_id
-                    .as_deref()
-                    .ok_or("A file snapshot is required.")?;
-                let entry = target
-                    .entry_id
-                    .as_deref()
-                    .ok_or("A file entry is required.")?;
-                let resolved = files.resolve_operation(repo, snapshot, entry)?;
-                worktree::execute_resolved(repo, request, &before.context, progress, resolved)
-            })(),
+                OperationKind::Pull
+                | OperationKind::Push
+                | OperationKind::Fetch
+                | OperationKind::DeleteRemoteBranch => {
+                    remotes::execute(repo, request, &before.context, progress)
+                }
+                OperationKind::Merge
+                | OperationKind::Rebase
+                | OperationKind::Revert
+                | OperationKind::Reset
+                | OperationKind::Continue
+                | OperationKind::Abort => {
+                    integrate::execute(repo, request, &before.context, progress)
+                }
+                OperationKind::CreateStash
+                | OperationKind::ApplyStash
+                | OperationKind::DeleteStash => {
+                    stashes::execute(repo, request, &before.context, progress)
+                }
+                OperationKind::Discard => (|| {
+                    let files = files.ok_or("File status state is unavailable.")?;
+                    let target = request.target.as_ref().ok_or("Select a file to discard.")?;
+                    if target.kind != types::TargetKind::File {
+                        return Err("Discard requires a file target.".to_string());
+                    }
+                    let snapshot = target
+                        .snapshot_id
+                        .as_deref()
+                        .ok_or("A file snapshot is required.")?;
+                    let entry = target
+                        .entry_id
+                        .as_deref()
+                        .ok_or("A file entry is required.")?;
+                    let resolved = files.resolve_operation(repo, snapshot, entry)?;
+                    if resolved.2 == "staged" {
+                        self.validate_identity(repo)?;
+                    }
+                    worktree::execute_resolved(repo, request, &before.context, progress, resolved)
+                })(),
+            }
         });
         drop(active);
         let success = result.is_ok();
         let message = result.unwrap_or_else(|error| error);
-        match context::capture(repo) {
+        match self.capture(repo) {
             Ok(after) => {
                 let changed = before.fingerprint != after.fingerprint;
                 Ok(OperationResult {
@@ -306,6 +353,18 @@ impl OperationsState {
             }),
         }
     }
+}
+
+fn requires_identity(request: &OperationRequest) -> bool {
+    matches!(
+        request.kind,
+        OperationKind::Merge
+            | OperationKind::Pull
+            | OperationKind::Rebase
+            | OperationKind::Revert
+            | OperationKind::Continue
+            | OperationKind::CreateStash
+    ) || request.kind == OperationKind::CreateTag && request.annotated
 }
 
 #[tauri::command]
@@ -454,6 +513,8 @@ mod tests {
                             state: None,
                             conflicts: false,
                             remotes: Vec::new(),
+                            identity_issue: None,
+                            identity: None,
                             branches: vec![types::Branch {
                                 name: "refs/heads/main".into(),
                                 oid: "a".repeat(40),

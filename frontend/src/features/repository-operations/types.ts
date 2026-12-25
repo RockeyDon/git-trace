@@ -13,7 +13,7 @@ export type OperationState = 'merge' | 'rebase' | 'revert';
 export type Remote = { name: string; url: string };
 export type Branch = { name: string; oid: string; upstream: string | null; worktree: string | null };
 export type Context = { token: string; head: string | null; currentBranch: string | null; state: OperationState | null; conflicts: boolean;
-  remotes: Remote[]; branches: Branch[] };
+  remotes: Remote[]; branches: Branch[]; identityIssue?: string; identity?: { id: string; name: string; email: string; revision: string } };
 export type OperationResult = { success: boolean; message: string; context: Context; changed: boolean; stale?: boolean };
 export type OperationProgress = { message: string };
 export type RepositoryState = { signature: string };

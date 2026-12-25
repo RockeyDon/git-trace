@@ -88,6 +88,10 @@ pub struct Context {
     pub conflicts: bool,
     pub remotes: Vec<Remote>,
     pub branches: Vec<Branch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_issue: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<crate::identity::IdentitySnapshot>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]

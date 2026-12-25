@@ -1,0 +1,46 @@
+.identity-control { position: relative; flex: 0 1 auto; min-width: 0; color: var(--fg); font-size: var(--font-size-small); }
+.identity-trigger { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; height: 27px; padding: 0 6px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--soft-text); font: inherit; cursor: pointer; }
+.identity-trigger:hover, .identity-trigger[aria-expanded='true'] { background: var(--selected); }
+.identity-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity-status { flex: none; color: var(--muted); }
+.identity-trigger[data-status='conflict'] .identity-status, .identity-error { color: var(--error-fg); }
+.identity-trigger[data-status='unconfirmed'] .identity-status, .identity-trigger[data-status='missing'] .identity-status { color: var(--worktree-modified-fg); }
+.identity-trigger > .icon { width: 12px; height: 12px; }
+.identity-popup { position: absolute; left: 0; bottom: calc(100% + 7px); z-index: 130; width: min(420px, calc(100vw - 52px));
+  max-height: min(540px, calc(100dvh - 64px)); overflow: auto; padding: 9px; border: 1px solid var(--frame-line); border-radius: 7px;
+  background: var(--canvas); box-shadow: 0 6px 24px var(--popup-shadow); color: var(--fg); user-select: text; -webkit-user-select: text; }
+.identity-popup header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.identity-actual, .identity-issue, .identity-error { margin: 5px 3px; overflow-wrap: anywhere; line-height: 1.5; }
+.identity-actual { color: var(--muted); }
+.identity-issue { color: var(--worktree-modified-fg); }
+.identity-error { padding: 6px; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px; }
+.identity-accounts { max-height: 240px; overflow: auto; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.identity-account, .identity-menu-action { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px;
+  border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
+.identity-account:hover, .identity-menu-action:hover { background: var(--hover); }
+.identity-account[aria-checked='true'] { background: var(--selected); color: var(--selected-text); }
+.identity-account:focus-visible, .identity-menu-action:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.identity-popup [aria-disabled='true'] { opacity: .55; cursor: default; }
+.identity-empty { padding: 9px 4px; color: var(--muted); }
+.identity-form { display: grid; gap: 10px; margin-top: 12px; }
+.identity-form label { display: grid; gap: 5px; color: var(--soft-text); }
+.identity-form input { min-width: 0; width: 100%; padding: 6px 8px; border: 1px solid var(--frame-line); border-radius: 4px;
+  background: var(--canvas); color: var(--fg); font: inherit; }
+.identity-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.identity-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.identity-text-button, .identity-save, .identity-danger { flex: none; padding: 4px 8px; border: 1px solid var(--button-border); border-radius: 4px;
+  background: var(--button-bg); color: var(--blue); font: inherit; cursor: pointer; }
+.identity-text-button:hover { background: var(--hover); }
+.identity-save { background: var(--head-bg); border-color: var(--head-bg); color: var(--color-on-accent); }
+.identity-danger { background: var(--error-fg); border-color: var(--error-fg); color: var(--color-on-accent); }
+.identity-popup button:disabled, .identity-popup input:disabled { opacity: .55; cursor: default; }
+.identity-managed-list { max-height: 300px; overflow: auto; }
+.identity-managed-account { display: flex; align-items: center; gap: 12px; padding: 9px 3px; border-bottom: 1px solid var(--line); }
+.identity-managed-account > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.identity-managed-account span { display: block; margin-top: 4px; color: var(--muted); }
+.identity-delete-confirm { padding: 8px 3px; overflow-wrap: anywhere; line-height: 1.6; }
+.identity-delete-confirm p + p { margin-top: 7px; color: var(--muted); }
+.identity-repositories { max-height: 160px; overflow: auto; margin-top: 8px; padding: 7px; border: 1px solid var(--line);
+  border-radius: 4px; color: var(--muted); font-family: var(--font-mono); }
+.identity-repositories li + li { margin-top: 6px; }

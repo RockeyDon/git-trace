@@ -64,3 +64,13 @@
 - **入口**: `desktop/src/theme.rs`、`theme-bootstrap.js` 与 `frontend/src/theme/`
 - **描述**: 保存并同步三模式，统一隐藏创建窗口，文档首帧注入主题，页面加载完成后按主题底色显示。
 - **更新**: 2026-12-24
+
+### 提交身份与仓库绑定
+- **入口**: `desktop/src/identity/` 与 `frontend/src/identity/`
+- **描述**: 管理姓名邮箱，按共享仓库记忆身份，原子写入 Git 配置，校验实际身份并同步窗口。
+- **更新**: 2026-12-25
+
+### 仓库操作身份校验
+- **入口**: `desktop/src/operations/mod.rs` 与 `frontend/src/features/repository-operations/dialog.tsx`
+- **描述**: 操作确认显示身份，身份变化使快照过期，产生身份对象前在共享写锁内重新校验。
+- **更新**: 2026-12-25

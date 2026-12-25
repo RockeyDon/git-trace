@@ -245,7 +245,11 @@ fn open_project_window(window: WebviewWindow, id: String) -> Result<WindowContex
     let shared = crate::repository_locks::for_repository(&repository)?;
     let _opening = shared.lock().map_err(|_| "仓库操作锁不可用。")?;
     let repository = discover_saved_project(&repository.root)?;
-    let operations = OperationsState::for_repository(&repository)?;
+    let operations = OperationsState::for_repository(&repository)?.with_identity(
+        app.state::<crate::identity::IdentityStore>()
+            .inner()
+            .clone(),
+    );
     let state = app.state::<ProjectWindows>();
     let mut windows = state
         .windows

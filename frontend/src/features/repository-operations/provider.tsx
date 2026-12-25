@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ContextMenu } from '../../shared/context-menu';
@@ -121,6 +122,19 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
       document.removeEventListener('visibilitychange', visible);
     };
   }, [scope, reloadContext, signal]);
+
+  useEffect(() => {
+    if (!scope) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen('identity-changed', () => { if (active) void reloadContext(); }).then(stop => {
+      if (active) unlisten = stop;
+      else stop();
+    }).catch(failure => {
+      if (active) setError(`无法监听提交身份变化：${errText(failure)}`);
+    });
+    return () => { active = false; unlisten?.(); };
+  }, [scope, reloadContext]);
 
   const open = useCallback((kind: OperationKind, target?: Target) => {
     if (!scope || scope.execution) return;

@@ -2,6 +2,7 @@ mod commands;
 mod directory_picker;
 mod file_status;
 mod history;
+mod identity;
 mod operations;
 mod project_library;
 mod project_windows;
@@ -165,6 +166,7 @@ fn main() {
         .manage(directory_picker::DirectoryPickerState::default())
         .setup(|app| {
             theme::setup(app);
+            identity::setup(app)?;
             let path = app.path().app_data_dir()?.join("projects.json");
             app.manage(project_library::LibraryState::new(path));
             let menu = tauri::menu::Menu::default(app.handle())?;
@@ -213,6 +215,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             theme::theme_load,
             theme::theme_save,
+            identity::identity_load,
+            identity::identity_create,
+            identity::identity_delete,
+            identity::identity_confirm,
+            identity::identity_select,
             project_windows::window_context,
             project_windows::project_open,
             project_windows::show_project_browser,

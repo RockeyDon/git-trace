@@ -20,6 +20,7 @@
   border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
 .identity-account:hover, .identity-menu-action:hover { background: var(--hover); }
 .identity-account[aria-checked='true'] { background: var(--selected); color: var(--selected-text); }
+.identity-account-pending { margin-left: 8px; color: var(--worktree-modified-fg); font-size: var(--font-size-small); }
 .identity-account:focus-visible, .identity-menu-action:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .identity-popup [aria-disabled='true'] { opacity: .55; cursor: default; }
 .identity-empty { padding: 9px 4px; color: var(--muted); }
@@ -44,3 +45,12 @@
 .identity-repositories { max-height: 160px; overflow: auto; margin-top: 8px; padding: 7px; border: 1px solid var(--line);
   border-radius: 4px; color: var(--muted); font-family: var(--font-mono); }
 .identity-repositories li + li { margin-top: 6px; }
+.identity-composer .identity-card { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.identity-avatar { display: grid; place-items: center; flex: none; width: 54px; height: 54px; border-radius: 14px;
+  font-size: 22px; font-weight: var(--font-weight-semibold); line-height: 1; user-select: none; }
+.identity-card-details { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.identity-card-details strong { color: var(--fg); font-size: var(--font-size-body); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.identity-card-email { color: var(--fg); overflow-wrap: anywhere; line-height: 1.4; }
+.identity-card-reminder { color: var(--worktree-modified-fg); font-size: var(--font-size-small); }
+.identity-composer .identity-trigger { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; }
+.identity-composer .identity-trigger > .icon { width: 15px; height: 15px; }

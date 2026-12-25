@@ -26,6 +26,10 @@ type Operations = {
   error: string | null;
   progress: readonly string[];
   reloadContext: () => Promise<Context | null>;
+  commit: (message: string, identityRevision: string, statusSnapshot: string) => Promise<OperationResult | null>;
+  cancelExecution: () => Promise<void>;
+  cancellation: CancellationState | null;
+  committing: boolean;
 };
 type Props = { repository: string | null; onRefresh?: (reason: Reason) => void; onOpenFile?: (target: Target) => void | Promise<void>; children: ReactNode };
 const OperationsContext = createContext<Operations | null>(null);
@@ -45,6 +49,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [busy, setBusy] = useState(false);
+  const [committing, setCommitting] = useState(false);
   const [cancellation, setCancellation] = useState<CancellationState | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [progress, setProgress] = useState<string[]>([]);
@@ -86,6 +91,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     setDialog(null);
     setMenu(null);
     setBusy(false);
+    setCommitting(false);
     setCancellation(null);
     setResult(null);
     setError(null);
@@ -137,6 +143,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   }, [scope, reloadContext]);
 
   const open = useCallback((kind: OperationKind, target?: Target) => {
+    if (kind === 'commit') return;
     if (!scope || scope.execution) return;
     setMenu(null);
     setError(null);
@@ -249,8 +256,47 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     }
   };
 
-  const value = useMemo<Operations>(() => ({context, open, showMenu, busy, refreshVersion, result, error, progress, reloadContext}),
-    [context, open, showMenu, busy, refreshVersion, result, error, progress, reloadContext]);
+  const commit = async (message: string, identityRevision: string, statusSnapshot: string) => {
+    if (!scope || scope.execution) return null;
+    const execution: Execution = { token: '', cancellationRequested: false };
+    scope.execution = execution;
+    scope.reading++;
+    setBusy(true);
+    setCommitting(true);
+    setError(null);
+    setResult(null);
+    setProgress([]);
+    setCancellation(null);
+    try {
+      const latest = await operationsApi.context();
+      if (current.current !== scope) return null;
+      execution.token = latest.token;
+      setContext(latest);
+      const next = await operationsApi.execute(latest.token, { kind: 'commit', message, identityRevision, statusSnapshot }, text => {
+        const line = cleanProgress(text);
+        if (current.current === scope && line) setProgress(lines => [...lines.slice(-99), line]);
+      });
+      if (current.current !== scope) return next;
+      setContext(next.context);
+      setResult(next);
+      if (!next.success) setError(next.message);
+      return next;
+    } catch (failure) {
+      if (current.current === scope) setError(errText(failure));
+      throw failure;
+    } finally {
+      scope.execution = null;
+      if (current.current === scope) {
+        setBusy(false);
+        setCommitting(false);
+        setCancellation(null);
+        signal('operation');
+      }
+    }
+  };
+
+  const value: Operations = {context, open, showMenu, busy, refreshVersion, result, error, progress, reloadContext,
+    commit, cancelExecution, cancellation, committing};
   return <OperationsContext.Provider value={value}>
     {children}
     {menu && <ContextMenu key={menu.id} {...menu} label={`操作：${menu.target.name}`} items={menuItems(menu.target, context, busy)}

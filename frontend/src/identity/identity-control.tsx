@@ -1,14 +1,18 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../shared/icons';
 import { listenOutsideInteraction } from '../shared/outside-interaction';
 import { useIdentity } from './provider';
+import { useTheme } from '../theme/runtime';
+import { avatarText, darkAvatarColor, lightAvatarColor } from './avatar';
 import type { Identity } from './store';
 import './identity-control.css';
 
 const statusLabels = { confirmed: '已确认', unconfirmed: '待确认', conflict: '配置冲突', missing: '未配置' };
 
-export function IdentityControl() {
+export function IdentityControl({ composer = false }: { composer?: boolean }) {
   const identity = useIdentity();
+  const theme = useTheme();
   const { state, loading, busy, error } = identity;
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<'menu' | 'add' | 'manage'>('menu');
@@ -21,20 +25,38 @@ export function IdentityControl() {
   const popup = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const [position, setPosition] = useState({ left: 0, bottom: 0, width: 420 });
   const unavailable = busy || loading;
   const close = (restore = false) => { setOpen(false); if (restore) trigger.current?.focus(); };
   const actual = state?.effective;
   const label = actual ? `${actual.name || '未配置名称'} <${actual.email || '未配置邮箱'}>` : '未配置名称 <未配置邮箱>';
   const status = error ? '读取失败' : state ? statusLabels[state.status] : '读取中…';
+  const actualIsListed = state?.identities.some(account => account.name === actual?.name && account.email === actual?.email);
+  const avatarColor = (theme.resolved === 'dark' ? darkAvatarColor : lightAvatarColor)(actual?.name ?? '');
+  const reminder = error ? '读取失败' : busy ? '处理中…' : loading ? '读取中…' : state?.status === 'confirmed' ? null : status;
   useEffect(() => {
     const reveal = () => { setOpen(true); setView('menu'); void identity.load(); };
-    window.addEventListener('identity-open', reveal);
-    return () => window.removeEventListener('identity-open', reveal);
+    window.addEventListener('identity-reveal', reveal);
+    return () => window.removeEventListener('identity-reveal', reveal);
   }, [identity.load]);
   useEffect(() => {
     if (!open) return;
-    return listenOutsideInteraction(() => root.current ? [root.current] : [], () => close());
+    return listenOutsideInteraction(() => [root.current, popup.current].filter((element): element is HTMLDivElement => !!element), () => close());
   }, [open]);
+  useLayoutEffect(() => {
+    if (!open || !composer) return;
+    const place = () => {
+      const bounds = root.current?.getBoundingClientRect();
+      if (!bounds) return;
+      const width = Math.min(420, window.innerWidth - 24);
+      setPosition({ left: Math.max(12, Math.min(bounds.left, window.innerWidth - width - 12)),
+        bottom: Math.max(12, window.innerHeight - bounds.top + 7), width });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [composer, open]);
   useEffect(() => {
     if (!open) return;
     const panel = popup.current;
@@ -88,17 +110,11 @@ export function IdentityControl() {
   const item = (text: string, run: () => void, disabled = unavailable) => <div role="menuitem" tabIndex={disabled ? -1 : 0}
     aria-disabled={disabled} className="identity-menu-action" onClick={() => { if (!disabled) run(); }}
     onKeyDown={event => { if (!disabled) activate(event, run); }}>{text}</div>;
-  return <div ref={root} className="identity-control">
-    <button ref={trigger} type="button" className="identity-trigger" aria-label="提交身份" title={[label, status, error || state?.issue].filter(Boolean).join('\n')}
-      aria-haspopup={view === 'menu' ? 'menu' : 'dialog'} aria-expanded={open} aria-controls={open ? id : undefined} data-status={state?.status ?? 'missing'}
-      onClick={() => { setOpen(value => !value); if (!open) { setView('menu'); void identity.load(); } }}>
-      <span className="identity-current">{label}</span><span className="identity-status">{busy ? '处理中…' : loading ? '读取中…' : status}</span>
-      <Icon name="chevronDown" />
-    </button>
-    {open && <div ref={popup} id={id} className="identity-popup" role={view === 'menu' ? 'menu' : 'dialog'} aria-label="提交身份" onKeyDown={keyDown}>
+  const content = <div ref={popup} id={id} className="identity-popup" role={view === 'menu' ? 'menu' : 'dialog'} aria-label="提交身份" onKeyDown={keyDown}
+    style={composer ? { position: 'fixed', left: position.left, bottom: position.bottom, width: position.width } : undefined}>
       <header><strong>{view === 'add' ? '添加身份' : view === 'manage' ? '管理身份' : '提交身份'}</strong>
         <button type="button" className="identity-text-button" onClick={() => close(true)}>关闭</button></header>
-      <p className="identity-actual">{label}</p>
+      {view === 'menu' && !actualIsListed && state?.status !== 'confirmed' && <p className="identity-actual">{label}</p>}
       {state?.issue && <p className="identity-issue">{state.issue}</p>}
       {(validation || error) && <p className="identity-error" role="alert">{validation || error}</p>}
       {view === 'menu' && <>
@@ -106,7 +122,10 @@ export function IdentityControl() {
           {state?.identities.map(account => <div key={account.id} role="menuitemradio" aria-checked={state.selectedId === account.id}
             aria-disabled={unavailable} tabIndex={unavailable ? -1 : 0} className="identity-account" onClick={() => { if (!unavailable) void select(account); }}
             onKeyDown={event => activate(event, () => void select(account))}>
-            <span>{account.name} &lt;{account.email}&gt;</span>{state.selectedId === account.id && <Icon name="check" />}
+            <span>{account.name} &lt;{account.email}&gt;
+              {state.status === 'unconfirmed' && account.name === actual?.name && account.email === actual?.email
+                && <span className="identity-account-pending">待确认</span>}
+            </span>{state.selectedId === account.id && <Icon name="check" />}
           </div>)}
           {state && !state.identities.length && <p className="identity-empty">尚未添加身份</p>}
         </div>
@@ -135,6 +154,26 @@ export function IdentityControl() {
         </div>)}{state && !state.identities.length && <p className="identity-empty">尚未添加身份</p>}</div>}
         <div className="identity-actions"><button type="button" className="identity-text-button" onClick={() => show('menu')}>返回</button></div>
       </>}
+    </div>;
+  return <div ref={root} className={`identity-control${composer ? ' identity-composer' : ''}`}>
+    {composer && <div className="identity-card" aria-label="提交身份">
+      <span className="identity-avatar" aria-hidden="true" style={{ backgroundColor: avatarColor.background, color: avatarColor.foreground }}>
+        {avatarText(actual?.name ?? '')}
+      </span>
+      <div className="identity-card-details">
+        <strong>{actual?.name || '选择提交身份'}</strong>
+        <span className="identity-card-email">{actual?.email || '尚未配置邮箱'}</span>
+        {reminder && <span className="identity-card-reminder" role="status" title={error || state?.issue || undefined}>{reminder}</span>}
+      </div>
     </div>}
+    <button ref={trigger} type="button" className="identity-trigger" aria-label={composer ? '切换身份' : '提交身份'}
+      title={composer ? '切换身份' : [label, status, error || state?.issue].filter(Boolean).join('\n')}
+      aria-haspopup={view === 'menu' ? 'menu' : 'dialog'} aria-expanded={open} aria-controls={open ? id : undefined} data-status={state?.status ?? 'missing'}
+      onClick={() => { setOpen(value => !value); if (!open) { setView('menu'); void identity.load(); } }}>
+      {composer ? <Icon name="userSwitch" /> : <><span className="identity-current">{label}</span>
+        <span className="identity-status">{busy ? '处理中…' : loading ? '读取中…' : status}</span></>}
+      {!composer && <Icon name="chevronDown" />}
+    </button>
+    {open && (composer ? createPortal(content, document.body) : content)}
   </div>;
 }

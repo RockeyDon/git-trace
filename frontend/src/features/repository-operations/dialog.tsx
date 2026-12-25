@@ -11,6 +11,7 @@ import type { Context, OperationKind, Target } from './types';
 import { ApplyStashForm, CreateStashForm, DeleteStashForm, DiscardForm, RecoveryForm } from './worktree-forms';
 
 const forms: Record<OperationKind, (props: FormProps) => JSX.Element> = {
+  commit: () => <p>请在文件状态区填写提交说明。</p>,
   checkout: CheckoutForm, pull: PullForm, merge: MergeForm, rebase: RebaseForm, push: PushForm, track: TrackForm, rename: RenameForm,
   deleteBranch: props => <DeleteRefForm {...props} kind="deleteBranch" />, deleteRemoteBranch: props => <DeleteRefForm {...props} kind="deleteRemoteBranch" />,
   deleteTag: props => <DeleteRefForm {...props} kind="deleteTag" />, createTag: TagForm, applyStash: ApplyStashForm, deleteStash: DeleteStashForm,

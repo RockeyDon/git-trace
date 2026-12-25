@@ -1,4 +1,5 @@
-.worktree-panel { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--canvas); }
+.worktree-panel { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%;
+  overflow: auto; background: var(--canvas); }
 .worktree-progress { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: var(--font-size-small); white-space: nowrap; }
 .worktree-row .worktree-button { width: 26px; height: 26px; color: var(--muted); }
 .worktree-row .worktree-button:is(:hover, :focus-visible):not([aria-disabled='true']) { color: var(--blue); background: var(--worktree-action-hover); }
@@ -7,9 +8,45 @@
 .worktree-errors p { font-size: var(--font-size-small); overflow-wrap: anywhere; }
 .worktree-errors p + p { margin-top: 4px; }
 .worktree-panel > .panel-message { flex: 1 1 auto; min-height: 0; }
+.worktree-upper { flex: 1 1 0; display: flex; min-height: 220px; overflow: hidden; }
+.worktree-upper > .worktree-body { width: 100%; min-height: 0; }
+.worktree-upper > .panel-message { flex: 1 1 auto; width: 100%; min-height: 0; }
+.commit-composer-handle { flex: 0 0 7px; min-height: 7px; }
+.commit-composer { position: relative; display: grid; grid-template-columns: minmax(190px, 220px) minmax(0, 1fr);
+  align-items: stretch; gap: 13px; flex: 0 0 var(--commit-composer-height); min-height: 190px; max-height: 55%; padding: 10px 12px;
+  border-top: 1px solid var(--frame-line); background: var(--panel-header); }
+.commit-identity-column { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.commit-identity-column .identity-control { display: grid; grid-template-columns: minmax(0, 1fr) 26px; align-items: center; gap: 4px; width: 100%; }
+.commit-identity-column .identity-trigger { justify-self: end; }
+.commit-identity-changed { color: var(--worktree-modified-fg); font-size: var(--font-size-small); overflow-wrap: anywhere; }
+.commit-message-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 5px; }
+.commit-message-column label { color: var(--soft-text); font-size: var(--font-size-label); font-weight: var(--font-weight-semibold); }
+.commit-message-editor { position: relative; display: flex; flex: 1 1 auto; min-height: 90px; }
+.commit-message-column textarea { box-sizing: border-box; flex: 1 1 auto; min-height: 90px; width: 100%; resize: none; padding: 10px 10px 48px;
+  border: 1px solid var(--frame-line); border-radius: 5px; background: var(--canvas); color: var(--fg); font: inherit; line-height: 1.5; }
+.commit-message-column textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.commit-repository-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: auto;
+  color: var(--muted); font-size: var(--font-size-small); }
+.commit-branch { min-width: 0; color: var(--fg); font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.commit-execution { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: var(--font-size-small); }
+.commit-execution:empty { display: none; }
+.commit-submit, .commit-cancel, .commit-feedback button { padding: 6px 12px; border: 1px solid var(--button-border); border-radius: 5px;
+  background: var(--button-bg); color: var(--blue); font: inherit; cursor: pointer; }
+.commit-submit { position: absolute; right: 8px; bottom: 8px; border-color: var(--head-bg); background: var(--head-bg);
+  color: var(--color-on-accent); font-weight: var(--font-weight-semibold); }
+.commit-submit:disabled, .commit-cancel:disabled { opacity: .5; cursor: default; }
+.commit-feedback { display: flex; align-items: center; gap: 8px;
+  padding: 7px; border: 1px solid var(--error-border); border-radius: 5px; background: var(--error-bg); color: var(--error-fg);
+  font-size: var(--font-size-small); overflow-wrap: anywhere; }
+.commit-notice { color: var(--status-added-fg); font-size: var(--font-size-small); overflow-wrap: anywhere; }
+@container (max-width: 640px) {
+  .worktree-upper { min-height: 180px; }
+  .commit-composer { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(120px, 1fr); gap: 9px; }
+  .commit-identity-column { align-items: stretch; }
+}
 .worktree-body { display: grid; grid-template: minmax(0, 1fr) / var(--worktree-list-width) 6px minmax(0, 1fr); flex: 1 1 auto; min-width: 0; min-height: 0; }
 .worktree-list { min-width: 0; min-height: 0; }
-.worktree-group + .worktree-group { margin-top: 12px; border-top: 1px solid var(--line); }
+.worktree-group + .worktree-group { margin-top: 32px; border-top: 1px solid var(--line); }
 .worktree-group > ul { position: relative; box-sizing: border-box; padding-block: 4px; }
 .worktree-group-heading {
   position: sticky;

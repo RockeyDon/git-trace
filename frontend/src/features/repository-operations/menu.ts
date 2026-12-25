@@ -4,7 +4,7 @@ export const labels: Record<OperationKind, string> = {
   checkout: '检出', pull: '拉取', merge: '合并到当前分支', rebase: '将当前分支变基到此处', push: '推送', track: '设置上游', rename: '重命名分支',
   deleteBranch: '删除本地分支', deleteRemoteBranch: '删除远程分支', deleteTag: '删除标签', createTag: '创建标签', applyStash: '应用贮藏',
   deleteStash: '删除贮藏', revert: '还原提交', reset: '重置到此提交', discard: '丢弃文件改动', createStash: '贮藏未暂存改动', fetch: '获取',
-  continue: '继续操作', abort: '中止操作',
+  continue: '继续操作', abort: '中止操作', commit: '提交',
 };
 
 export const dangerous = new Set<OperationKind>(['deleteBranch', 'deleteRemoteBranch', 'deleteTag', 'deleteStash', 'reset', 'discard', 'abort']);

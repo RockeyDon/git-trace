@@ -8,6 +8,7 @@ export type StatusApi = {
   loadStatus(): Promise<Snapshot>;
   loadDiff(snapshotId: string, entryId: string): Promise<FileDiff>;
   setStaged(snapshotId: string, entryId: string, staged: boolean): Promise<Snapshot>;
+  setGroupStaged(snapshotId: string, group: Group, staged: boolean): Promise<Snapshot>;
 };
 export type LoadState<T> = { kind: 'idle' } | { kind: 'pending' } | { kind: 'ready'; data: T } | { kind: 'error'; message: string };
 type PanelState = {
@@ -24,6 +25,7 @@ const statusApi: StatusApi = {
   loadStatus: () => invoke('load_file_status'),
   loadDiff: (snapshotId, entryId) => invoke('load_worktree_diff', { snapshotId, entryId }),
   setStaged: (snapshotId, entryId, staged) => invoke('set_file_staged', { snapshotId, entryId, staged }),
+  setGroupStaged: (snapshotId, group, staged) => invoke('set_file_group_staged', { snapshotId, group, staged }),
 };
 export const groups = [{ group: 'staged', label: '已暂存' }, { group: 'unstaged', label: '未暂存' }] as const;
 const idle = { kind: 'idle' } as const;
@@ -140,6 +142,32 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
     }
   }
 
+  async function changeGroupStage(group: Group, staged: boolean) {
+    const startedIn = opening;
+    if (backgroundRefresh) {
+      await backgroundRefresh;
+      if (!active || startedIn !== opening) return;
+    }
+    const snapshot = state.snapshot;
+    if (!active || !snapshot || state.loading || state.operation !== null || state.loadError !== null) return;
+    if (!snapshot.entries.some(entry => entry.group === group && entry.actionable)) return;
+    ++diffRequest;
+    update({ operation: `group-${group}`, actionError: null });
+    try {
+      const next = await api.setGroupStaged(snapshot.snapshotId, group, staged);
+      if (active && startedIn === opening) {
+        acceptSnapshot(next);
+        void loadDiff();
+      } else {
+        update({ operation: null, diff: idle });
+        if (active) await refresh(false);
+      }
+    } catch (error) {
+      update({ operation: null, actionError: `${staged ? '暂存' : '取消暂存'}失败：${errorMessage(error)}` });
+      if (active) await refresh(false);
+    }
+  }
+
   return {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -172,6 +200,7 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
     },
     retryDiff: () => loadDiff(),
     changeStage,
+    changeGroupStage,
   };
 }
 

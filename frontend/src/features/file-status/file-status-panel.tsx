@@ -100,6 +100,9 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   const busy = loading || operation !== null;
   const unavailable = busy || operations.busy || loadError !== null;
   const staged = snapshot?.entries.filter(entry => entry.group === 'staged').length ?? 0;
+  const unstaged = snapshot?.entries.filter(entry => entry.group === 'unstaged').length ?? 0;
+  const stagedActionable = snapshot?.entries.some(entry => entry.group === 'staged' && entry.actionable) ?? false;
+  const unstagedActionable = snapshot?.entries.some(entry => entry.group === 'unstaged' && entry.actionable) ?? false;
   const identityRevision = identity.state?.status === 'confirmed' ? identity.state.revision : null;
   const identityReady = !identity.loading && !identity.busy && !identity.error && identityRevision
     && operations.context?.identity?.revision === identityRevision && !operations.context.identityIssue;
@@ -128,6 +131,7 @@ export function FileStatusPanel({ open }: { open: boolean }) {
         setCommitError(result.message && !result.success ? result.message : null);
         setCommitNotice(result.message || `已创建提交 ${result.commitOid.slice(0, 8)}`);
         setCommitProgress(null);
+        void store.refresh();
         return;
       }
       if (result.commitOutcomeUncertain) setUncertain(true);
@@ -182,7 +186,7 @@ export function FileStatusPanel({ open }: { open: boolean }) {
 
   return <section ref={panel} className="worktree-panel" aria-labelledby={heading}>
     <PanelHeader id={heading} label="文件状态" icon="file" count={snapshot?.entries.length}
-      countLabel={snapshot ? `${snapshot.entries.length} 项变更` : undefined} primary>
+      countLabel={snapshot ? `共 ${snapshot.entries.length} 项变更，已暂存 ${staged} 项，未暂存 ${unstaged} 项` : undefined} primary>
       {loading && !snapshot && <span className="worktree-progress" role="status"><span className="spinner" aria-hidden="true" />读取中…</span>}
       {operation !== null && <span className="worktree-progress" role="status" aria-label="正在更新暂存区">更新中…</span>}
     </PanelHeader>
@@ -210,9 +214,14 @@ export function FileStatusPanel({ open }: { open: boolean }) {
           return <section key={group} className="worktree-group" data-group={group} aria-label={label} style={{ minHeight: height }}>
             <h3 className="worktree-group-heading"><Icon name={group === 'staged' ? 'check' : 'edit'} />
               {label}<span className="panel-count">{entries.length}</span>
-              {group === 'unstaged' && <IconButton icon="stash" label="贮藏未暂存改动" disabled={unavailable || !entries.length}
-                data-status-stash="true"
-                onClick={() => operations.open('createStash')} />}
+              {group === 'unstaged' && <>
+                <IconButton icon="stage" label={`全部暂存 ${entries.length} 项未暂存改动`} tooltip="全部暂存"
+                  disabled={unavailable || !unstagedActionable} onClick={() => void store.changeGroupStage('unstaged', true)} />
+                <IconButton icon="stash" label="贮藏未暂存改动" disabled={unavailable || !entries.length}
+                  data-status-stash="true" onClick={() => operations.open('createStash')} />
+              </>}
+              {group === 'staged' && <IconButton icon="unstage" label={`全部取消暂存 ${entries.length} 项改动`} tooltip="全部取消暂存"
+                disabled={unavailable || !stagedActionable} onClick={() => void store.changeGroupStage('staged', false)} />}
             </h3>
             {!entries.length ? <p className="worktree-group-empty">无文件</p> : <ul style={{ height: entries.length * STATUS_ROW_HEIGHT + 8 }}>
               {indices.map(index => {

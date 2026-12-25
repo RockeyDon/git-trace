@@ -66,6 +66,7 @@
 }
 .worktree-group-heading > .icon { width: 15px; height: 15px; color: var(--worktree-modified-fg); }
 .worktree-group-heading > .icon-button { margin-left: auto; }
+.worktree-group-heading > .icon-button + .icon-button { margin-left: 0; }
 .worktree-group-heading .panel-count { padding: 1px 6px; font-weight: var(--font-weight-semibold); }
 .worktree-group[data-group='staged'] .worktree-group-heading { background: var(--worktree-staged-heading); }
 .worktree-group[data-group='staged'] .worktree-group-heading > .icon { color: var(--status-added-fg); }

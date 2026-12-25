@@ -19,6 +19,7 @@ function setup() {
     loadStatus: vi.fn<Api['loadStatus']>(),
     loadDiff: vi.fn<Api['loadDiff']>().mockResolvedValue(diff('patch')),
     setStaged: vi.fn<Api['setStaged']>(),
+    setGroupStaged: vi.fn<Api['setGroupStaged']>(),
   };
   return { api, store: createFileStatusStore(api) };
 }
@@ -174,6 +175,22 @@ describe('file status panel store', () => {
     expect(api.loadStatus).toHaveBeenCalledTimes(2);
     expect(store.getSnapshot().selected).toBe(fresh);
     expect(store.getSnapshot().actionError).toBe('取消暂存失败：文件状态已变更');
+  });
+
+  it('changes every actionable entry in one group against one snapshot', async () => {
+    const { api, store } = setup();
+    const first = entry('1', 'first.txt', 'unstaged');
+    const second = entry('2', 'second.txt', 'unstaged');
+    const conflict = entry('3', 'conflict.txt', 'unstaged', false);
+    const next = { snapshotId: 'after-bulk', entries: [entry('4', 'first.txt', 'staged'), entry('5', 'second.txt', 'staged'), conflict] };
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'before-bulk', entries: [first, second, conflict] });
+    api.setGroupStaged.mockResolvedValueOnce(next);
+    await store.open();
+
+    await store.changeGroupStage('unstaged', true);
+
+    expect(api.setGroupStaged).toHaveBeenCalledExactlyOnceWith('before-bulk', 'unstaged', true);
+    expect(store.getSnapshot().snapshot).toBe(next);
   });
 
   it('serializes a reopen behind a pending operation and refreshes the reopened panel', async () => {

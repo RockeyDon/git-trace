@@ -15,4 +15,5 @@ test-unit:
 build:
 	pnpm tauri build --target aarch64-apple-darwin --bundles app
 	mkdir -p artifacts
+	rm -rf artifacts/GitTrace.app
 	ditto desktop/target/aarch64-apple-darwin/release/bundle/macos/GitTrace.app artifacts/GitTrace.app

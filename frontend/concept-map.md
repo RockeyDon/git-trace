@@ -47,7 +47,7 @@
 
 ### 文件状态面板
 - **入口**: `src/features/file-status/file-status-panel.tsx` 的 `FileStatusPanel`、`file-status-store.ts` 的 `createFileStatusStore`
-- **描述**: 暂存分组按视口分区虚拟渲染，提交区左下展示分支与计数，输入区内提交并按快照校验。
+- **描述**: 两个文件分组按视口虚拟渲染并支持批量暂存，显示完整统计数，提交成功后刷新状态快照。
 - **更新**: 2026-12-25
 
 ### 视觉规则

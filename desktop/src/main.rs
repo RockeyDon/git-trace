@@ -149,6 +149,27 @@ async fn set_file_staged(
     .await
 }
 
+#[tauri::command]
+async fn set_file_group_staged(
+    window: tauri::WebviewWindow,
+    snapshot_id: String,
+    group: String,
+    staged: bool,
+) -> Result<FileStatus, String> {
+    run_git(window, move |project| {
+        let _guard = project.operations.mutation_guard()?;
+        let group = match group.as_str() {
+            "staged" => file_status::Group::Staged,
+            "unstaged" => file_status::Group::Unstaged,
+            _ => return Err("无效的文件分组。".into()),
+        };
+        project
+            .files
+            .set_group_staged(&project.repository, &snapshot_id, group, staged)
+    })
+    .await
+}
+
 async fn run_git<T: Send + 'static>(
     window: tauri::WebviewWindow,
     task: impl FnOnce(&ProjectRuntime) -> Result<T, String> + Send + 'static,
@@ -255,6 +276,7 @@ fn main() {
             load_file_status,
             load_worktree_diff,
             set_file_staged,
+            set_file_group_staged,
             commands::list_shells,
             commands::open_terminal,
             commands::write_terminal,

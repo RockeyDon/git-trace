@@ -197,6 +197,35 @@ fn handles_staged_rename_and_unstaged_delete() {
 }
 
 #[test]
+fn stages_and_unstages_a_whole_group_with_newline_paths() {
+    let repo = Fixture::new();
+    repo.seed(&["tracked", "other"]);
+    repo.write("tracked", "updated\n");
+    repo.write("new\nfile", "new content\n");
+    repo.write("other", "also updated\n");
+    let state = FileStatusState::default();
+    let status = state.load(&repo.0).unwrap();
+    let status = state
+        .set_group_staged(&repo.0, &status.snapshot_id, Group::Unstaged, true)
+        .unwrap();
+    assert_eq!(status.entries.len(), 3);
+    assert!(status
+        .entries
+        .iter()
+        .all(|item| item.group == Group::Staged));
+    assert_eq!(repo.git(&["show", ":new\nfile"]), b"new content\n");
+    let status = state
+        .set_group_staged(&repo.0, &status.snapshot_id, Group::Staged, false)
+        .unwrap();
+    assert_eq!(status.entries.len(), 3);
+    assert!(status
+        .entries
+        .iter()
+        .all(|item| item.group == Group::Unstaged));
+    assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), b"");
+}
+
+#[test]
 fn stale_snapshot_and_index_lock_never_overwrite_other_writes() {
     let repo = Fixture::new();
     repo.seed(&["file"]);

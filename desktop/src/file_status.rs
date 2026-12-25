@@ -33,7 +33,7 @@ struct FileStatusEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-enum Group {
+pub(crate) enum Group {
     Staged,
     Unstaged,
 }
@@ -258,6 +258,89 @@ impl FileStatusState {
         } else {
             command.args(["update-index", "--force-remove", "-z", "--stdin"]);
             run_index(command, nul_paths(&paths), "unstage file")?;
+        }
+        state.snapshot = None;
+        state.refresh(repository)
+    }
+
+    pub fn set_group_staged(
+        &self,
+        repository: &Repository,
+        snapshot_id: &str,
+        group: Group,
+        staged: bool,
+    ) -> Result<FileStatus, String> {
+        let mut state = self.lock()?;
+        let snapshot = state
+            .snapshot
+            .as_ref()
+            .filter(|_| snapshot_id == state.generation.to_string())
+            .ok_or("文件状态已变化，请刷新后重试。")?;
+        snapshot.verify(repository)?;
+        let items: Vec<_> = snapshot
+            .items
+            .iter()
+            .filter(|item| item.group == group && item.actionable)
+            .collect();
+        if items.is_empty() {
+            return state.refresh(repository);
+        }
+        let paths: Vec<&[u8]> = items
+            .iter()
+            .flat_map(|item| std::iter::once(item.path.as_slice()).chain(item.old_path.as_deref()))
+            .collect();
+        if staged {
+            for item in &items {
+                check_worktree_path(repository, local_path(&item.path)?, true)?;
+                if let Some(old_path) = &item.old_path {
+                    check_worktree_path(repository, local_path(old_path)?, true)?;
+                }
+            }
+            let mut command = repository.git();
+            command.args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "update-index",
+                "--add",
+                "--remove",
+                "-z",
+                "--stdin",
+            ]);
+            run_index(command, nul_paths(&paths), "stage all files")?;
+        } else if let Some(head) = &snapshot.head {
+            let paths = paths
+                .iter()
+                .map(|path| local_path(path))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut command = repository.git();
+            command.args([
+                "reset",
+                "-q",
+                head,
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ]);
+            run_index(
+                command,
+                nul_paths(
+                    &paths
+                        .iter()
+                        .map(|path| path.as_os_str().as_bytes())
+                        .collect::<Vec<_>>(),
+                ),
+                "unstage all files",
+            )?;
+        } else {
+            let mut command = repository.git();
+            command.args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "update-index",
+                "--force-remove",
+                "-z",
+                "--stdin",
+            ]);
+            run_index(command, nul_paths(&paths), "unstage all files")?;
         }
         state.snapshot = None;
         state.refresh(repository)

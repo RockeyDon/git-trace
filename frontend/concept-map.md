@@ -94,3 +94,8 @@
 - **入口**: `src/identity/identity-control.tsx`、`avatar.ts`、`provider.tsx` 与 `store.ts`
 - **描述**: 提交区以首个汉字或全部大写字母生成亮暗头像，姓名邮箱单次呈现，图标切换并支持增删同步。
 - **更新**: 2026-12-25
+
+### README 界面截图
+- **入口**: `../tests/e2e/readme.e2e.ts` 与 `../tests/e2e/demo.ts`
+- **描述**: 测试拦截入口注入 Tauri 演示接口，覆盖项目导航、提交身份和终端保留，输出亮暗主题配图。
+- **更新**: 2026-12-26

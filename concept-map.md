@@ -74,3 +74,8 @@
 - **入口**: `desktop/src/operations/mod.rs` 与 `frontend/src/features/repository-operations/dialog.tsx`
 - **描述**: 普通提交与其他身份相关操作在共享写锁内校验已确认的姓名邮箱及操作快照。
 - **更新**: 2026-12-25
+
+### README 界面截图
+- **入口**: `tests/e2e/readme.e2e.ts`、`demo.ts` 与 `playwright.config.ts`
+- **描述**: Playwright 加载真实前端与隔离演示数据，验证项目库和工作台并生成文档配图。
+- **更新**: 2026-12-26

@@ -25,6 +25,54 @@ function setup() {
 }
 
 describe('file status panel store', () => {
+  it.each([2, 3])('selects the clamped old index and loads its diff when entry %i disappears during polling', async selectedIndex => {
+    const { api, store } = setup();
+    const before = ['a', 'b', 'c', 'd'].map(id => entry(id, `${id}.txt`, 'unstaged'));
+    const remaining = before.filter((_, index) => index !== selectedIndex);
+    const expected = remaining[Math.min(selectedIndex, remaining.length - 1)];
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'before', entries: before })
+      .mockResolvedValueOnce({ snapshotId: 'after', entries: remaining });
+    api.loadDiff.mockImplementation(async (_, id) => diff(`patch-${id}`));
+    await store.open();
+    await store.select(before[selectedIndex]);
+    await store.poll();
+    expect(store.getSnapshot().selected).toBe(expected);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('after', expected.id);
+    expect(store.getSnapshot().diff).toEqual({ kind: 'ready', data: diff(`patch-${expected.id}`) });
+  });
+
+  it('clamps using the displayed group order when the backend snapshot interleaves groups', async () => {
+    const { api, store } = setup();
+    const a = entry('a', 'a.txt', 'unstaged');
+    const b = entry('b', 'b.txt', 'staged');
+    const c = entry('c', 'c.txt', 'unstaged');
+    const d = entry('d', 'd.txt', 'staged');
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'before', entries: [a, b, c, d] })
+      .mockResolvedValueOnce({ snapshotId: 'after', entries: [a, b, d] });
+    await store.open();
+    await store.select(c);
+    await store.poll();
+    expect(store.getSnapshot().selected).toBe(a);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('after', 'a');
+  });
+
+  it.each([
+    ['cross-group', entry('moved', 'selected.txt', 'staged')],
+    ['rename', { ...entry('renamed', 'next.txt', 'unstaged'), oldPath: 'selected.txt' }],
+    ['rename split', entry('source', 'original.txt', 'unstaged')],
+  ] as const)('prefers the %s logical match over the clamped index', async (_, related) => {
+    const { api, store } = setup();
+    const first = entry('first', 'first.txt', 'unstaged');
+    const selected = { ...entry('selected', 'selected.txt', 'unstaged'), oldPath: 'original.txt' };
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'before', entries: [first, selected] })
+      .mockResolvedValueOnce({ snapshotId: 'after', entries: [related, first] });
+    await store.open();
+    await store.select(selected);
+    await store.poll();
+    expect(store.getSnapshot().selected).toBe(related);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('after', related.id);
+  });
+
   it('polls without clearing the displayed diff or racing a write', async () => {
     const { api, store } = setup();
     const file = entry('a', 'sample.txt', 'unstaged');
@@ -212,5 +260,62 @@ describe('file status panel store', () => {
     expect(api.loadStatus).toHaveBeenCalledTimes(2);
     expect(api.loadDiff).toHaveBeenLastCalledWith('reopened', 's');
     expect(store.getSnapshot().selected).toBe(staged);
+  });
+
+  it('keeps navigation selection pending during a write and restores the newest selected path afterward', async () => {
+    const { api, store } = setup();
+    const first = entry('a', 'a.txt', 'unstaged');
+    const second = entry('b', 'b.txt', 'unstaged');
+    const refreshed = entry('new-b', 'b.txt', 'unstaged');
+    const write = deferred<Snapshot>();
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'before', entries: [first, second] });
+    api.setStaged.mockReturnValueOnce(write.promise);
+    await store.open();
+    const staging = store.changeStage(first);
+    await store.select(second);
+    expect(store.getSnapshot()).toMatchObject({ selected: second, diff: { kind: 'pending' }, operation: 'a' });
+    expect(api.loadDiff).toHaveBeenCalledTimes(1);
+    await store.changeStage(second);
+    await store.changeGroupStage('unstaged', true);
+    expect(api.setStaged).toHaveBeenCalledTimes(1);
+    expect(api.setGroupStaged).not.toHaveBeenCalled();
+    write.resolve({ snapshotId: 'after', entries: [entry('new-a', 'a.txt', 'staged'), refreshed] });
+    await staging;
+    expect(store.getSnapshot().selected).toBe(refreshed);
+    expect(api.loadDiff).toHaveBeenLastCalledWith('after', 'new-b');
+  });
+
+  it('updates the logical selection immediately while a status refresh is pending', async () => {
+    const { api, store } = setup();
+    const first = entry('a', 'a.txt', 'unstaged');
+    const second = entry('b', 'b.txt', 'unstaged');
+    const status = deferred<Snapshot>();
+    api.loadStatus.mockResolvedValueOnce({ snapshotId: 'before', entries: [first, second] }).mockReturnValueOnce(status.promise);
+    await store.open();
+    const refresh = store.refresh();
+    await store.select(second);
+    expect(store.getSnapshot()).toMatchObject({ selected: second, diff: { kind: 'pending' } });
+    status.resolve({ snapshotId: 'after', entries: [entry('a2', 'a.txt', 'unstaged'), entry('b2', 'b.txt', 'unstaged')] });
+    await refresh;
+    expect(store.getSnapshot().selected?.id).toBe('b2');
+    expect(api.loadDiff).toHaveBeenLastCalledWith('after', 'b2');
+  });
+
+  it('permits read navigation and rejects writes while a repository operation owns the snapshot', async () => {
+    const { api, store } = setup();
+    const first = entry('a', 'a.txt', 'unstaged');
+    const second = entry('b', 'b.txt', 'unstaged');
+    api.loadStatus.mockResolvedValue({ snapshotId: 'status', entries: [first, second] });
+    await store.open();
+    store.setRepositoryBusy(true);
+    await store.select(second);
+    await store.changeStage(second);
+    expect(store.getSnapshot()).toMatchObject({ selected: second, diff: { kind: 'pending' } });
+    expect(api.setStaged).not.toHaveBeenCalled();
+    expect(api.loadDiff).toHaveBeenCalledTimes(1);
+    store.setRepositoryBusy(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.loadDiff).toHaveBeenLastCalledWith('status', 'b');
   });
 });

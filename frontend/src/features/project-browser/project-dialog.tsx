@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listenOutsideInteraction } from '../../shared/outside-interaction';
+import { submitFormWithKeyboard } from '../../shared/form-keyboard';
 import type { Library } from './library';
 import { addProject, inspectProject, pickProjectDirectory, projectNameError, type ProjectInspection } from './project';
 import '../repository-operations/operations.css';
@@ -115,7 +116,8 @@ export function ProjectDialog({ parentId, sourceId, onClose, onCommit, onDuplica
   const action = inspection?.existingId ? '定位并更新' : inspection?.isRepository === false ? '初始化并添加' : '添加项目';
   return createPortal(<dialog ref={dialog} className="operation-dialog library-dialog project-dialog" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <form ref={form} className="operation-dialog-content" onSubmit={event => { event.preventDefault(); void submit(); }}>
+    <form ref={form} className="operation-dialog-content" onKeyDown={submitFormWithKeyboard}
+      onSubmit={event => { event.preventDefault(); void submit(); }}>
       <header><h2 id={titleId}>新建项目</h2></header>
       <div className="operation-field"><label htmlFor={pathId}>项目目录</label><div className="project-path-field">
         <input ref={pathInput} id={pathId} className="operation-input" value={path} disabled={busy} required

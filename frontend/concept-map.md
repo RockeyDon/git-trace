@@ -17,8 +17,8 @@
 
 ### 文件差异展示
 - **入口**: `src/shared/diff.ts`、`virtual-diff.tsx` 与 `diff-virtualization.ts`
-- **描述**: 历史和工作区共用差异虚拟视口，逐行索引补丁，逻辑选区支持跨屏拖选、全选与完整复制。
-- **更新**: 2026-12-24
+- **描述**: 历史和工作区共用虚拟差异视口，逻辑光标与选区支持键盘定位、跨屏拖选和完整复制。
+- **更新**: 2026-12-28
 
 ### 提交详情虚拟列表
 - **入口**: `src/features/history/commit-files.tsx`、`inspection-virtualization.ts` 与 `src/shared/virtual-diff.tsx`
@@ -47,8 +47,8 @@
 
 ### 文件状态面板
 - **入口**: `src/features/file-status/file-status-panel.tsx` 的 `FileStatusPanel`、`file-status-store.ts` 的 `createFileStatusStore`
-- **描述**: 两个文件分组按视口虚拟渲染并支持批量暂存，显示完整统计数，提交成功后刷新状态快照。
-- **更新**: 2026-12-25
+- **描述**: 两组文件虚拟渲染，点击及方向翻页同步选择与差异，消失项按显示邻项恢复，暂存按钮将焦点交回文件并跨组跟随。
+- **更新**: 2026-12-29
 
 ### 视觉规则
 - **入口**: `src/styles/colors.css`、`src/styles/typography.css`、`src/shared/panel-header.tsx`、`src/shared/icon-button.tsx`
@@ -67,8 +67,8 @@
 
 ### 项目浏览器
 - **入口**: `src/features/project-browser/project-browser.tsx` 与 `library.ts`
-- **描述**: 按持久化网格呈现项目，提供面包屑、统一工具栏和定位拖拽，按实际内容确定滚动范围。
-- **更新**: 2026-12-24
+- **描述**: 按持久化网格整理项目，支持键盘导航、内部剪切移动与相邻空格调整，操作后跟随焦点。
+- **更新**: 2026-12-28
 
 ### 窗口入口
 - **入口**: `src/app/window-entry.tsx` 的 `App`
@@ -87,8 +87,8 @@
 
 ### 浮层交互边界
 - **入口**: `src/shared/outside-interaction.ts`、`context-menu.tsx` 与 `repository-operations/form-controls.tsx`
-- **描述**: 统一点外按下、松开及点击判断，关联 Portal 所属关系，处理菜单和下拉框焦点、关闭与搜索。
-- **更新**: 2026-12-24
+- **描述**: 统一点外边界及Portal归属，管理菜单、下拉框焦点和搜索，菜单普通Enter/Space单次激活，Tab关闭后相邻遍历。
+- **更新**: 2026-12-29
 
 ### 提交身份管理
 - **入口**: `src/identity/identity-control.tsx`、`avatar.ts`、`provider.tsx` 与 `store.ts`
@@ -99,3 +99,38 @@
 - **入口**: `../tests/e2e/readme.e2e.ts` 与 `../tests/e2e/demo.ts`
 - **描述**: 测试拦截入口注入 Tauri 演示接口，覆盖项目导航、提交身份和终端保留，输出亮暗主题配图。
 - **更新**: 2026-12-26
+
+### 快捷键作用域
+- **入口**: `src/shared/shortcuts.tsx`、`shortcut-keys.ts` 与 `form-keyboard.ts`
+- **描述**: 按浮层、控件、区域和应用明确优先级及冲突，帮助按上下文说明对象、禁用原因和终端例外。
+- **更新**: 2026-12-29
+
+### 面板焦点恢复
+- **入口**: `src/app/app.tsx`，键盘回归为 `../tests/e2e/keyboard.e2e.ts`
+- **描述**: Cmd 数字开关面板，加 Shift 聚焦，刷新按稳定对象恢复编辑选区，用户主动导航中止异步恢复。
+- **更新**: 2026-12-29
+
+### 鼠标与键盘接续
+- **入口**: `../tests/e2e/mouse-keyboard.e2e.ts`，文件、项目及引用列表的点击入口
+- **描述**: 列表点击显式接管焦点，保留拖放和文字选择，Chrome 与 WebKit 验证点击后的方向导航及差异请求。
+- **更新**: 2026-12-28
+
+### 内容查找与阅读路径
+- **入口**: `src/shared/search-bar.tsx`、`src/features/history/navigation.ts` 与各列表查找入口
+- **描述**: 当前内容查找完整逻辑数据，历史、文件与差异按固定主路径往返，布局及引用收至更多操作。
+- **更新**: 2026-12-29
+
+### 提交执行焦点生命周期
+- **入口**: `src/features/file-status/file-status-panel.tsx` 与 `src/features/repository-operations/provider.tsx`
+- **描述**: 准备即显示取消并接管焦点，成功回空编辑器，失败保留草稿选区，结果不确定继续要求核查。
+- **更新**: 2026-12-29
+
+### 有界历史查找
+- **入口**: `src/features/history/history-search.tsx` 与 `../desktop/src/history/search.rs`
+- **描述**: 固定快照，校验含前瞻摘要，每次扫描300条、返回30条并续查定位，输出有界且十秒超时，丢弃过期结果。
+- **更新**: 2026-12-29
+
+### 菜单激活流程回归
+- **入口**: `../tests/e2e/menu-activation.e2e.ts`
+- **描述**: 覆盖鼠标、普通及修饰Enter/Space、重复和输入法事件，核对单次项目打开及Tab前后焦点。
+- **更新**: 2026-12-29

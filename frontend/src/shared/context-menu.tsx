@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { listenOutsideInteraction, registerFloatingPanel, withinFloatingBoundary } from './outside-interaction';
 import './context-menu.css';
+import { focusAdjacentAfter, isPlainActivation } from './keyboard-focus';
 
-export type ContextMenuEntry<T extends string> = { action: T; label: string; disabled?: boolean; danger?: boolean };
+export type ContextMenuEntry<T extends string> = { action: T; label: string; disabled?: boolean; danger?: boolean; shortcut?: string; shortcutAria?: string };
 type Props<T extends string> = { x: number; y: number; label: string; trigger?: HTMLElement | null; items: readonly ContextMenuEntry<T>[];
   onChoose: (action: T) => void; onClose: (restoreFocus?: boolean) => void };
 
@@ -40,9 +41,16 @@ export function ContextMenu<T extends string>({x, y, label, trigger, items, onCh
       document.removeEventListener("scroll", scroll, true);
     };
   }, [trigger, x, y]);
-  return createPortal(<div ref={panel} role="menu" aria-label={label} tabIndex={-1} className="context-menu" onKeyDown={event => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(true); return; }
-    if (event.key === 'Tab') { onClose(); return; }
+  return createPortal(<div ref={panel} role="menu" aria-label={label} tabIndex={-1} data-keyboard-overlay="true" className="context-menu" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); onClose(true); return; }
+    if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault(); event.stopPropagation();
+      onClose();
+      focusAdjacentAfter(trigger ?? null, event.shiftKey);
+      return;
+    }
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const buttons = Array.from(panel.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     let next = -1;
@@ -53,6 +61,13 @@ export function ContextMenu<T extends string>({x, y, label, trigger, items, onCh
     if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
   }}>
     {items.map(item => <button key={item.action} role="menuitem" tabIndex={-1} type="button" disabled={item.disabled}
-      data-danger={item.danger || undefined} onClick={() => onChoose(item.action)}>{item.label}</button>)}
+      data-danger={item.danger || undefined} aria-keyshortcuts={item.shortcutAria} onClick={() => onChoose(item.action)}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        if (isPlainActivation(event)) onChoose(item.action);
+      }}>
+      <span>{item.label}</span>{item.shortcut && <span style={{ marginInlineStart: 'auto', paddingInlineStart: 24 }}>{item.shortcut}</span>}
+    </button>)}
   </div>, document.body);
 }

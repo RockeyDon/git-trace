@@ -7,8 +7,13 @@ import type { Context } from '../../frontend/src/features/repository-operations/
 import type { TerminalEvent } from '../../frontend/src/features/commands/terminal-session';
 import type { IdentityState } from '../../frontend/src/identity/store';
 
+declare global {
+  interface Window { __demoCalls: { command: string; args: Record<string, unknown> }[] }
+}
+
 // Fixed demo data is scoped to the E2E entry interception and never reaches a local repository.
 const query = new URLSearchParams(location.search);
+const scenario = query.get('scenario');
 let mode = query.get('theme') === 'light' ? 'light' : 'dark';
 const repository = '/Users/demo/Projects/gittrace';
 const oid = (index: number) => (0xa72f9d0 + index * 0x1a3f).toString(16).padEnd(40, '0');
@@ -74,29 +79,134 @@ const library: Library = {
     { id: 'nested-tool', kind: 'project', name: '命令备忘录', parentId: 'folder-0', path: '/Users/demo/Projects/commands', position: { column: 0, row: 0 } },
   ],
 };
+if (scenario === 'library-multi') library.entries.push(
+  { id: 'multi-first', kind: 'project', name: '重复项目 · 根目录', path: '/Users/demo/Projects/multi-first', parentId: null, position: { column: 7, row: 1 } },
+  { id: 'multi-middle', kind: 'project', name: '重复项目 · 团队', path: '/Users/demo/Projects/multi-middle', parentId: 'folder-1', position: { column: 0, row: 0 } },
+  { id: 'multi-last', kind: 'project', name: '重复项目 · 开源', path: '/Users/demo/Projects/multi-last', parentId: 'folder-2', position: { column: 0, row: 0 } },
+);
+
+const stress = query.has('stress');
+const historySearch = scenario === 'history-search';
+if (stress || historySearch) {
+  diff.text = ['diff --git a/demo.ts b/demo.ts', '--- a/demo.ts', '+++ b/demo.ts', '@@ -1,300 +1,300 @@',
+    ...Array.from({ length: 300 }, (_, index) => `+line-${String(index).padStart(3, '0')} 测试内容`), ''].join('\n');
+  snapshot.entries.push(...Array.from({ length: 120 }, (_, index) => ({
+    id: `stress-${index}`, path: `src/demo/file-${String(index).padStart(3, '0')}.ts`, oldPath: null,
+    group: 'unstaged' as const, status: 'M', actionable: true,
+  })));
+  const extraCount = historySearch ? 650 : 90;
+  const extra = Array.from({ length: extraCount }, (_, index) => ({
+    oid: oid(index + subjects.length), parents: index === extraCount - 1 ? [] : [oid(index + subjects.length + 1)],
+    subject: historySearch && index === 330 ? '深页目标提交' : `历史分页测试 ${index + 1}`,
+    author: 'RockeyDon', date: '2026-12-20T10:30:00+08:00',
+  }));
+  commits[commits.length - 1].parents = [extra[0].oid];
+  commits.push(...extra);
+}
+window.__demoCalls = [];
+let snapshotRevision = 0;
+let cancelCommit: (() => void) | null = null;
+const pause = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds));
+function updateStage(ids: string[], staged: boolean) {
+  snapshot.entries = snapshot.entries.map(entry => ids.includes(entry.id) ? { ...entry, group: staged ? 'staged' : 'unstaged' } : entry);
+  snapshot.snapshotId = `demo-status-${++snapshotRevision}`;
+  return structuredClone(snapshot);
+}
 
 mockWindows('main');
 mockIPC((command, payload = {}) => {
   const args = payload as Record<string, unknown>;
+  window.__demoCalls.push({ command, args: JSON.parse(JSON.stringify(args)) as Record<string, unknown> });
   switch (command) {
     case 'window_context': return query.get('view') === 'library' ? { kind: 'browser' }
       : { kind: 'project', id: 'gittrace', name: 'GitTrace', path: repository };
     case 'theme_load': return { version: 1, mode };
     case 'theme_save': mode = (args.config as { mode: string }).mode; return args.config;
-    case 'library_load': return library;
+    case 'library_load': return structuredClone(library);
+    case 'project_open': return;
+    case 'library_move': {
+      const entry = library.entries.find(entry => entry.id === args.id);
+      if (!entry) throw new Error('Unknown demo library entry');
+      entry.parentId = args.parentId as string | null;
+      entry.position = args.position as { column: number; row: number };
+      return structuredClone(library);
+    }
+    case 'library_create_folder': {
+      const parentId = args.parentId as string | null;
+      let column = 0;
+      while (library.entries.some(entry => entry.parentId === parentId && entry.position.row === 0 && entry.position.column === column)) column++;
+      library.entries.push({ id: `created-${library.entries.length}`, kind: 'folder', name: String(args.name), parentId, position: { column, row: 0 } });
+      return structuredClone(library);
+    }
+    case 'library_rename': {
+      const entry = library.entries.find(entry => entry.id === args.id);
+      if (!entry) throw new Error('Unknown demo library entry');
+      entry.name = String(args.name);
+      return structuredClone(library);
+    }
+    case 'library_delete': {
+      const entry = library.entries.find(entry => entry.id === args.id);
+      if (!entry) throw new Error('Unknown demo library entry');
+      library.entries = library.entries.filter(item => item.id !== entry.id && item.parentId !== entry.id);
+      return structuredClone(library);
+    }
     case 'worktree_statuses': return (args.ids as string[]).map(id => ({
       id, branch: id === 'project-1' ? 'feature/identity' : 'main', linked: id === 'project-1', error: null,
     }));
     case 'identity_load': return identity;
+    case 'identity_select': {
+      const account = identity.identities.find(item => item.id === args.id);
+      if (!account || args.expectedRevision !== identity.revision) throw new Error('Invalid demo identity selection');
+      identity.selectedId = account.id;
+      identity.effective = { name: account.name, email: account.email };
+      return structuredClone(identity);
+    }
+    case 'identity_create': {
+      if (typeof args.name !== 'string' || typeof args.email !== 'string') throw new Error('Invalid demo identity creation');
+      const create = () => {
+        identity.identities.push({ id: 'created', name: args.name as string, email: args.email as string, repositoryCount: 0, repositories: [] });
+        identity.revision = 'demo-2';
+        return structuredClone(identity);
+      };
+      return scenario === 'identity-slow' ? pause(800).then(create) : create();
+    }
     case 'operation_context': return context;
     case 'repository_state': return { signature: 'demo-stable' };
     case 'load_repository_info': return { name: 'GitTrace', path: repository };
     case 'load_local_branches': return { currentBranch: 'main', detached: false,
       branches: refs.filter(ref => ref.kind === 'branch').map(ref => ({ ...ref, name: ref.name.replace('refs/heads/', '') })) };
     case 'load_remote_branches': return refs.filter(ref => ref.kind === 'remote').map(ref => ({ ...ref, name: ref.name.replace('refs/remotes/', '') }));
-    case 'load_tags': return refs.filter(ref => ref.kind === 'tag').map(ref => ({ ...ref, name: ref.name.replace('refs/tags/', '') }));
-    case 'load_stashes': return [];
-    case 'load_history': return history;
+    case 'load_tags': return stress ? Array.from({ length: 90 }, (_, index) => ({ name: `v0.1.${index}`, oid: oid(index) }))
+      : refs.filter(ref => ref.kind === 'tag').map(ref => ({ ...ref, name: ref.name.replace('refs/tags/', '') }));
+    case 'load_stashes': return scenario === 'sidebar-search' ? Array.from({ length: 85 }, (_, index) => ({
+      id: `stash@{${index}}`, name: `保留说明 ${index}`, branch: 'main', oid: oid(index + 20),
+    })) : [];
+    case 'load_history': {
+      if (!stress && !historySearch) return history;
+      const cursor = args.cursor as History['cursor'] | null;
+      const offset = cursor?.offset ?? 0;
+      const next = offset + 30;
+      return { ...history, commits: commits.slice(offset, next), cursor: { ...history.cursor, offset },
+        nextCursor: next < commits.length ? { ...history.cursor, offset: next } : null };
+    }
+    case 'search_history': {
+      const needle = String(args.query ?? '').toLocaleLowerCase();
+      const position = Number(args.position ?? 0);
+      if (!args.snapshot || !Number.isInteger(position) || position < 0 || !needle.trim()) throw new Error('Invalid demo history search');
+      const matches = [];
+      let scanned = 0;
+      while (position + scanned < commits.length && scanned < 300 && matches.length < 30) {
+        const commit = commits[position + scanned++];
+        if (`${commit.oid} ${commit.subject} ${commit.author}`.toLocaleLowerCase().includes(needle)) matches.push(commit);
+      }
+      const result = { matches, scanned, nextPosition: position + scanned < commits.length ? position + scanned : null };
+      return needle === '旧查询' ? pause(700).then(() => result) : structuredClone(result);
+    }
+    case 'locate_history': {
+      const index = commits.findIndex(commit => commit.oid === args.oid);
+      if (!args.cursor) throw new Error('Missing demo locate snapshot');
+      return index < 0 ? null : { index, cursor: { ...history.cursor, offset: Math.floor(index / 30) * 30 } };
+    }
     case 'load_commit': {
       const commit = commits.find(commit => commit.oid === args.oid);
       if (!commit) throw new Error('Unknown demo commit');
@@ -105,7 +215,28 @@ mockIPC((command, payload = {}) => {
     }
     case 'load_file_diff':
     case 'load_worktree_diff': return diff;
-    case 'load_file_status': return snapshot;
+    case 'load_file_status': return query.has('slowStatus')
+      ? new Promise(resolve => setTimeout(() => resolve(structuredClone(snapshot)), 300)) : structuredClone(snapshot);
+    case 'set_file_staged': return scenario === 'status-busy'
+      ? pause(600).then(() => updateStage([String(args.entryId)], args.staged === true)) : updateStage([String(args.entryId)], args.staged === true);
+    case 'set_file_group_staged': return updateStage(snapshot.entries.filter(entry => entry.group === args.group).map(entry => entry.id), args.staged === true);
+    case 'execute_operation': {
+      const request = args.request as { kind: string };
+      if (request.kind !== 'commit') throw new Error(`Unexpected demo operation: ${request.kind}`);
+      if (scenario === 'commit-slow') return new Promise(resolve => {
+        cancelCommit = () => { cancelCommit = null; resolve({ success: false, message: '演示提交已取消', context, changed: false }); };
+      });
+      if (scenario === 'commit-failure') return { success: false, message: '演示提交失败', context, changed: false };
+      if (scenario === 'commit-uncertain') return { success: false, message: '演示提交结果未确认', context, changed: false, commitOutcomeUncertain: true };
+      snapshot.entries = snapshot.entries.filter(entry => entry.group !== 'staged');
+      return { success: true, message: '演示提交成功', context, changed: true, commitOid: oid(200) };
+    }
+    case 'cancel_operation': {
+      if (args.token !== 'demo-context') throw new Error('Unknown demo cancellation token');
+      if (!cancelCommit) return false;
+      cancelCommit();
+      return true;
+    }
     case 'list_shells': return { defaultId: 'zsh', shells: [{ id: 'zsh', name: 'zsh', path: '/bin/zsh' }] };
     case 'open_terminal': {
       const channel = args.onEvent as Channel<TerminalEvent>;
@@ -121,6 +252,7 @@ mockIPC((command, payload = {}) => {
     case 'resize_terminal':
     case 'acknowledge_terminal':
     case 'close_terminal': return;
+    case 'write_terminal': return;
     default: throw new Error(`Unexpected demo command: ${command}`);
   }
 }, { shouldMockEvents: true });

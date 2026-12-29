@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { IconButton } from '../../shared/icon-button';
 import { Icon } from '../../shared/icons';
 import type { Shell } from './terminal-session';
+import { focusAdjacentAfter, isPlainActivation } from '../../shared/keyboard-focus';
 
 const margin = 8;
 const gap = 5;
@@ -51,7 +52,8 @@ export function ShellPicker({ visible, shells, selected, scanning, error, onScan
     const trigger = triggerRef.current;
     const panel = panelRef.current;
     if (!show || !trigger || !panel) return;
-    panel.focus({ preventScroll: true });
+    (panel.querySelector<HTMLElement>('[aria-pressed="true"]') ?? panel.querySelector<HTMLElement>('button:not(:disabled)') ?? panel)
+      .focus({ preventScroll: true });
     let startedOutside: number | null = null;
     let endedOutside: number | null = null;
     const isInside = (target: Node | null) => target !== null && (trigger.contains(target) || panel.contains(target));
@@ -78,6 +80,7 @@ export function ShellPicker({ visible, shells, selected, scanning, error, onScan
     };
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!isInside(document.activeElement) || document.activeElement?.closest('dialog[open]')) return;
       if (isInside(document.activeElement) || document.activeElement === document.body) {
         event.preventDefault();
         trigger.focus({ preventScroll: true });
@@ -100,10 +103,27 @@ export function ShellPicker({ visible, shells, selected, scanning, error, onScan
 
   return <>
     <button ref={triggerRef} type="button" className="command-shell-trigger" aria-expanded={show} aria-controls={show ? panelId : undefined}
-      title={selected?.path} onClick={() => setOpen(value => !value)}>
+      title={selected?.path} aria-haspopup="menu" onClick={() => setOpen(value => !value)} onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+        event.preventDefault(); setOpen(true);
+      }}>
       <span className="command-shell-label">Shell</span>{selected && <span className="truncate">{selected.name}</span>}<Icon name="chevronDown" />
     </button>
-    {show && createPortal(<section ref={panelRef} id={panelId} className="command-shell-picker" tabIndex={-1} aria-labelledby={`${panelId}-title`}>
+    {show && createPortal(<section ref={panelRef} id={panelId} className="command-shell-picker" role="menu" data-keyboard-overlay="true"
+      tabIndex={-1} aria-labelledby={`${panelId}-title`} onKeyDown={event => {
+        if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault(); event.stopPropagation();
+          setOpen(false); focusAdjacentAfter(triggerRef.current, event.shiftKey); return;
+        }
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = { ArrowDown: (index + 1) % buttons.length, ArrowUp: (index + buttons.length - 1) % buttons.length,
+          Home: 0, End: buttons.length - 1 }[event.key];
+        if (next !== undefined) { event.preventDefault(); buttons[next]?.focus(); }
+      }}>
       <header className="command-shell-picker-header">
         <h3 id={`${panelId}-title`}>选择 Shell</h3>
         <IconButton icon="refresh" label="重新扫描 Shell" disabled={scanning} onClick={onScan} />
@@ -113,7 +133,12 @@ export function ShellPicker({ visible, shells, selected, scanning, error, onScan
       {error && <p className="command-shell-notice command-shell-error" role="alert">{error}</p>}
       <ul className="command-shell-list">
         {shells.map((shell, index) => <li className="command-shell-item" key={shell.id} data-selected={shell.id === selected?.id}>
-          <button type="button" aria-pressed={shell.id === selected?.id} aria-describedby={`${panelId}-path-${index}`} onClick={() => {
+          <button type="button" role="menuitemradio" aria-checked={shell.id === selected?.id} aria-pressed={shell.id === selected?.id}
+            aria-describedby={`${panelId}-path-${index}`} onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault(); if (isPlainActivation(event)) event.currentTarget.click();
+              }
+            }} onClick={() => {
             setOpen(false);
             if (shell.id === selected?.id) triggerRef.current?.focus({ preventScroll: true });
             else onSelect(shell);

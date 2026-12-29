@@ -4,6 +4,7 @@ import { Icon } from '../shared/icons';
 import { listenOutsideInteraction } from '../shared/outside-interaction';
 import { themeStore, useTheme } from './runtime';
 import type { ThemeMode } from './store';
+import { focusAdjacentAfter, isPlainActivation } from '../shared/keyboard-focus';
 
 const options = [
   { mode: 'light', icon: 'sun', label: '亮色' },
@@ -43,7 +44,12 @@ export function ThemeControl({ above = false }: { above?: boolean }) {
     return listenOutsideInteraction(() => root.current ? [root.current] : [], () => setOpen(false));
   }, [open]);
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key === 'Tab' && open) {
+      event.preventDefault(); close(false); focusAdjacentAfter(root.current?.querySelector<HTMLElement>(':scope > button') ?? null, event.shiftKey); return;
+    }
     if (!open) return;
     if (keyboard.current && event.repeat && ['Enter', ' '].includes(event.key)) { event.preventDefault(); return; }
     const buttons = Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []);
@@ -67,17 +73,20 @@ export function ThemeControl({ above = false }: { above?: boolean }) {
       tooltip={`当前${label}，短按切换到${target}，长按选择主题`} aria-haspopup="menu" aria-expanded={open}
       aria-controls={open ? id : undefined}
       onPointerDown={event => { if (event.button === 0 && !open) { keyboard.current = false; begin(); } }}
-      onPointerUp={clear} onPointerLeave={cancel} onPointerCancel={() => { cancelled.current = true; clear(); }}
-      onKeyDown={event => {
-        if (!['Enter', ' '].includes(event.key)) return;
+       onPointerUp={clear} onPointerLeave={cancel} onPointerCancel={() => { cancelled.current = true; clear(); }}
+       onKeyDown={event => {
+         if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+           event.preventDefault(); event.stopPropagation(); clear(); setOpen(true); return;
+         }
+         if (!['Enter', ' '].includes(event.key)) return;
         event.preventDefault();
         if (!event.repeat && !open) { keyboard.current = true; begin(); }
       }}
       onClick={() => { clear(); if (!held.current && !cancelled.current && !open) void themeStore.toggle(); }} />
-    {open && <div ref={menu} id={id} className="theme-menu" role="menu" aria-label="主题模式">
+     {open && <div ref={menu} id={id} className="theme-menu" role="menu" aria-label="主题模式" data-keyboard-overlay="true">
       {options.map(option => <div key={option.mode} tabIndex={0} role="menuitemradio" aria-checked={state.mode === option.mode}
         aria-disabled={state.busy} onClick={() => { if (!state.busy) choose(option.mode); }} onKeyDown={event => {
-          if (!state.busy && !event.repeat && !keyboard.current && ['Enter', ' '].includes(event.key)) {
+           if (!state.busy && isPlainActivation(event) && !keyboard.current) {
             event.preventDefault(); choose(option.mode);
           }
         }}><Icon name={option.icon} /><span>{option.label}</span></div>)}

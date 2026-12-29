@@ -12,8 +12,8 @@
 
 ### 文件状态与暂存
 - **入口**: `desktop/src/file_status.rs` 与 `frontend/src/features/file-status/file-status-panel.tsx`
-- **描述**: 按视口虚拟展示完整文件状态，支持分组批量暂存与提交后刷新，编辑区提交并显示身份和变更总数。
-- **更新**: 2026-12-25
+- **描述**: 虚拟展示文件分组，鼠标与方向键同步焦点、选择和差异，消失项按显示邻项恢复，暂存跨组跟随，支持批量暂存、身份核对及提交后刷新。
+- **更新**: 2026-12-29
 
 ### 仓库操作
 - **入口**: `desktop/src/operations/` 与 `frontend/src/features/repository-operations/`
@@ -79,3 +79,28 @@
 - **入口**: `tests/e2e/readme.e2e.ts`、`demo.ts` 与 `playwright.config.ts`
 - **描述**: Playwright 加载真实前端与隔离演示数据，验证项目库和工作台并生成文档配图。
 - **更新**: 2026-12-26
+
+### 键盘快捷键与焦点
+- **入口**: `frontend/src/shared/shortcuts.tsx`、`shortcut-keys.ts` 与 `frontend/src/app/app.tsx`
+- **描述**: 按浮层、控件、区域和应用分发动作，Cmd 数字开关面板，刷新恢复逻辑对象及文字选区。
+- **更新**: 2026-12-29
+
+### 鼠标与键盘接续
+- **入口**: `tests/e2e/mouse-keyboard.e2e.ts` 与 `playwright.config.ts`
+- **描述**: Chrome 与 WebKit 真实鼠标点击后验证方向导航、差异请求及跨组暂存焦点，覆盖终端和编辑器边界。
+- **更新**: 2026-12-28
+
+### 有界历史查找
+- **入口**: `desktop/src/history/search.rs` 与 `frontend/src/features/history/history-search.tsx`
+- **描述**: 固定快照，先校验含前瞻摘要，单次扫描300条、返回30条并续查定位原图，输出有界、十秒超时回收进程。
+- **更新**: 2026-12-29
+
+### 键盘交互规范
+- **入口**: `docs/keyboard-interaction.md` 与 `tests/e2e/unified-workflows.e2e.ts`
+- **描述**: 按完整任务定义选择、预览、执行目标及返回位置，验证阅读、查找、提交和浮层生命周期。
+- **更新**: 2026-12-29
+
+### 菜单统一激活
+- **入口**: `frontend/src/shared/context-menu.tsx`，回归为 `tests/e2e/menu-activation.e2e.ts`
+- **描述**: 鼠标和普通Enter/Space单次执行，拦截修饰、重复与输入法激活，Tab关闭并沿触发器相邻遍历。
+- **更新**: 2026-12-29

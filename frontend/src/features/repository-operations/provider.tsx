@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ContextMenu } from '../../shared/context-menu';
+import { hasKeyboardOverlay } from '../../shared/shortcut-keys';
 import { startFocusedPolling } from '../file-status/focus-poll';
 import { operationsApi } from './api';
 import { OperationDialog, type CancellationState, type DialogState } from './dialog';
@@ -20,6 +21,9 @@ type Operations = {
   context: Context | null;
   open: (kind: OperationKind, target?: Target) => void;
   showMenu: (event: MouseEvent, target: Target) => void;
+  showMenuAt: (anchor: HTMLElement, target: Target) => void;
+  copyOid: (target: Target) => Promise<void>;
+  copyText: (text: string, message: string) => Promise<void>;
   busy: boolean;
   refreshVersion: number;
   result: OperationResult | null;
@@ -59,6 +63,11 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   const callbacks = useRef({onRefresh, onOpenFile});
   callbacks.current = {onRefresh, onOpenFile};
   const counter = useRef(0);
+  const dialogTrigger = useRef<HTMLElement | null>(null);
+  const dialogOrigin = useRef<HTMLElement | null>(null);
+  const dialogFocusKey = useRef<string | null>(null);
+  const stopFocusRestore = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopFocusRestore.current?.(), []);
   const scope = useMemo<Scope | null>(() => repository === null ? null : ({signature: null, reading: 0, execution: null, polling: false}), [repository]);
   const current = useRef(scope);
   current.current = scope;
@@ -145,6 +154,9 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   const open = useCallback((kind: OperationKind, target?: Target) => {
     if (kind === 'commit') return;
     if (!scope || scope.execution) return;
+    dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogOrigin.current = dialogTrigger.current?.closest<HTMLElement>('[data-keyboard-scope]') ?? null;
+    dialogFocusKey.current = dialogTrigger.current?.dataset.focusKey ?? null;
     setMenu(null);
     setError(null);
     setToast(null);
@@ -153,19 +165,73 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     void reloadContext();
   }, [reloadContext, scope]);
 
+  const menuTrigger = (element: HTMLElement) => element.matches('button, input, textarea, [tabindex]') ? element
+    : element.closest<HTMLElement>('[role="grid"], [data-keyboard-scope]') ?? element;
+  const showMenuAt = useCallback((trigger: HTMLElement, target: Target) => {
+    if (!scope) return;
+    const anchor = trigger.getBoundingClientRect();
+    setMenu({id: ++counter.current, x: anchor.left, y: anchor.bottom, target, trigger: menuTrigger(trigger)});
+  }, [scope]);
+
   const showMenu = useCallback((event: MouseEvent, target: Target) => {
     if (!scope) return;
     event.preventDefault();
     event.stopPropagation();
     const anchor = event.currentTarget.getBoundingClientRect();
     const keyboard = event.clientX === 0 && event.clientY === 0;
-    const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    const trigger = event.currentTarget instanceof HTMLElement ? menuTrigger(event.currentTarget) : null;
     setMenu({id: ++counter.current, x: keyboard ? anchor.left : event.clientX, y: keyboard ? anchor.bottom : event.clientY, target, trigger});
   }, [scope]);
 
   const dismissMenu = (restore = false) => {
     if (restore) menu?.trigger?.focus({preventScroll: true});
     setMenu(null);
+  };
+
+  const copyText = async (text: string, message: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('无法访问剪贴板');
+      await navigator.clipboard.writeText(text);
+      if (current.current === scope) setToast({success: true, message});
+    } catch (failure) {
+      if (current.current === scope) setToast({success: false, message: errText(failure)});
+    }
+  };
+  const copyOid = (target: Target) => copyText(target.oid ?? target.name, '已复制完整提交 ID');
+
+  const closeDialog = () => {
+    setDialog(null);
+    const trigger = dialogTrigger.current;
+    const origin = dialogOrigin.current;
+    const key = dialogFocusKey.current;
+    const scopeName = origin?.dataset.keyboardScope;
+    requestAnimationFrame(() => {
+      stopFocusRestore.current?.();
+      const root = origin?.isConnected ? origin : Array.from(document.querySelectorAll<HTMLElement>('[data-keyboard-scope]'))
+        .find(element => element.dataset.keyboardScope === scopeName);
+      if (!root || hasKeyboardOverlay()) return;
+      let last: HTMLElement | null = null;
+      const restore = () => {
+        if (hasKeyboardOverlay() || !root.isConnected || root.closest('[inert], [hidden]')) { stop(); return; }
+        const active = document.activeElement;
+        if (last && active !== document.body && active !== last && !root.contains(active)) { stop(); return; }
+        const restored = key ? Array.from(root.querySelectorAll<HTMLElement>('[data-focus-key]')).find(element => element.dataset.focusKey === key) : undefined;
+        const target = restored ?? (trigger?.isConnected ? trigger : root.querySelector<HTMLElement>('[tabindex="0"], button:not(:disabled)'));
+        if (target && target !== document.activeElement) target.focus({ preventScroll: true });
+        last = target ?? last;
+      };
+      const observer = new MutationObserver(restore);
+      const stop = () => {
+        observer.disconnect(); window.clearTimeout(timer);
+        document.removeEventListener('keydown', stop, true); document.removeEventListener('pointerdown', stop, true);
+        if (stopFocusRestore.current === stop) stopFocusRestore.current = null;
+      };
+      const timer = window.setTimeout(stop, 2500);
+      observer.observe(root, { childList: true, subtree: true });
+      document.addEventListener('keydown', stop, true); document.addEventListener('pointerdown', stop, true);
+      stopFocusRestore.current = stop;
+      restore();
+    });
   };
 
   const chooseMenu = async (action: MenuAction) => {
@@ -179,9 +245,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
         await callbacks.current.onOpenFile(target);
       }
       else {
-        if (!navigator.clipboard?.writeText) throw new Error('无法访问剪贴板');
-        await navigator.clipboard.writeText(target.oid ?? target.name);
-        if (current.current === scope) setToast({success: true, message: '已复制完整提交 ID'});
+        await copyOid(target);
       }
     } catch (failure) {
       if (current.current === scope) setToast({success: false, message: errText(failure)});
@@ -192,6 +256,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     const execution = scope?.execution;
     if (!scope || !execution || execution.cancellationRequested) return;
     execution.cancellationRequested = true;
+    if (!execution.token) { setCancellation({phase: 'accepted'}); return; }
     setCancellation({phase: 'requesting'});
     try {
       const accepted = await operationsApi.cancel(execution.token);
@@ -234,7 +299,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
       const stale = next.stale === true;
       const updatedWithConflict = !stale && next.changed && (next.context.state !== null || next.context.conflicts);
       if (next.success || updatedWithConflict) {
-        setDialog(null);
+        closeDialog();
         setToast({success: next.success, message: next.message});
       } else {
         const message = stale ? '仓库状态发生变化。请核对更新后的信息，再确认执行。' : next.message;
@@ -272,6 +337,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
       if (current.current !== scope) return null;
       execution.token = latest.token;
       setContext(latest);
+      if (execution.cancellationRequested) return { success: false, changed: false, message: '已取消提交。', context: latest } satisfies OperationResult;
       const next = await operationsApi.execute(latest.token, { kind: 'commit', message, identityRevision, statusSnapshot }, text => {
         const line = cleanProgress(text);
         if (current.current === scope && line) setProgress(lines => [...lines.slice(-99), line]);
@@ -295,14 +361,14 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     }
   };
 
-  const value: Operations = {context, open, showMenu, busy, refreshVersion, result, error, progress, reloadContext,
+  const value: Operations = {context, open, showMenu, showMenuAt, copyOid, copyText, busy, refreshVersion, result, error, progress, reloadContext,
     commit, cancelExecution, cancellation, committing};
   return <OperationsContext.Provider value={value}>
     {children}
     {menu && <ContextMenu key={menu.id} {...menu} label={`操作：${menu.target.name}`} items={menuItems(menu.target, context, busy)}
       onClose={dismissMenu} onChoose={action => void chooseMenu(action)} />}
     {dialog && <OperationDialog key={dialog.id} dialog={dialog} busy={busy} progress={progress} cancellation={cancellation} submit={submit}
-      onCancelExecution={() => void cancelExecution()} onClose={() => setDialog(null)} onReload={reloadContext} />}
+      onCancelExecution={() => void cancelExecution()} onClose={closeDialog} onReload={reloadContext} />}
     {toast && createPortal(<div className="operation-toast" data-danger={!toast.success || undefined} role={toast.success ? 'status' : 'alert'}>
       <span>{toast.message}</span><button className="operation-button" type="button" aria-label="关闭操作结果" onClick={() => setToast(null)}>关闭</button>
     </div>, document.body)}

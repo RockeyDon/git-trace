@@ -10,13 +10,14 @@ type ResizeHandleProps = {
   max: number;
   onChange: (value: number) => void;
   className?: string;
+  tabIndex?: number;
 };
 
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
-export function ResizeHandle({ axis, label, value, min, max, onChange, className }: ResizeHandleProps) {
+export function ResizeHandle({ axis, label, value, min, max, onChange, className, tabIndex = 0 }: ResizeHandleProps) {
   const drag = useRef<{ pointerId: number; position: number; startValue: number; lastValue: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const currentValue = clamp(value, min, max);
@@ -45,6 +46,7 @@ export function ResizeHandle({ axis, label, value, min, max, onChange, className
   }
 
   function resizeWithKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
     const decrease = axis === 'x' ? 'ArrowLeft' : 'ArrowUp';
     const increase = axis === 'x' ? 'ArrowRight' : 'ArrowDown';
     const step = event.shiftKey ? 1 : 10;
@@ -60,7 +62,7 @@ export function ResizeHandle({ axis, label, value, min, max, onChange, className
     if (!drag.current && next !== currentValue) onChange(next);
   }
 
-  return <div role="separator" tabIndex={0} aria-label={label} aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
+  return <div role="separator" tabIndex={tabIndex} aria-label={label} aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
     aria-valuemin={min} aria-valuemax={max} aria-valuenow={currentValue} aria-valuetext={`${currentValue} 像素`}
     className={className ? `resize-handle ${className}` : 'resize-handle'} data-axis={axis} data-dragging={dragging || undefined}
     onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={(event) => { moveDrag(event); endDrag(event); }}

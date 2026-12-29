@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listenOutsideInteraction } from '../../shared/outside-interaction';
+import { submitFormWithKeyboard } from '../../shared/form-keyboard';
 import type { LibraryEntry } from './library';
 import { projectNameError } from './project';
 import '../repository-operations/operations.css';
@@ -41,7 +42,7 @@ export function LibraryDialog({ state, busy, error, counts, onSubmit, onClose }:
   }, [busy, deleting, onClose]);
   return createPortal(<dialog ref={dialog} className="operation-dialog library-dialog" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <form ref={form} className="operation-dialog-content" onSubmit={event => {
+    <form ref={form} className="operation-dialog-content" onKeyDown={event => submitFormWithKeyboard(event, deleting)} onSubmit={event => {
       event.preventDefault(); setTouched(true); if (!busy && !nameError) onSubmit(name);
     }}>
       <header><h2 id={titleId} data-danger={deleting || undefined}>{title}</h2>

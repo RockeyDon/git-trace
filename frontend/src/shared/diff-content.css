@@ -8,3 +8,7 @@
 .virtual-diff .diff-spacer { display: block; }
 .virtual-diff { cursor: text; }
 .virtual-diff .diff-text-selection { color: HighlightText; background: Highlight; }
+.diff-caret { display: inline-block; width: 0; height: 1em; border-left: 1px solid currentColor; margin-left: -1px; vertical-align: text-bottom; }
+.diff-scroll:not(:focus) .diff-caret { visibility: hidden; }
+.diff-content-root { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.diff-content-root > .diff-scroll { flex: 1 1 auto; min-height: 0; }

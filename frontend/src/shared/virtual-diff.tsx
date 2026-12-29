@@ -4,22 +4,69 @@ import { useElementSize } from './element-size';
 import { diffRowHeight, indexedDiffLine, indexDiff, diffRange, orderedDiffSelection, selectedDiffText } from './diff-virtualization';
 import type { DiffPosition, DiffSelection } from './diff-virtualization';
 import './diff-content.css';
+import { useShortcut } from './shortcuts';
+import { SearchBar } from './search-bar';
+import { findTextLines } from '../features/history/find';
 
-export function VirtualDiff({ diff, label = '统一差异内容' }: { diff: FileDiff; label?: string }) {
+export function moveDiffCaret(text: string, starts: readonly number[], point: DiffPosition, key: string, page: number, documentEdge = false): DiffPosition | null {
+  if (!starts.length) return null;
+  let { row, column } = point;
+  const line = () => indexedDiffLine(text, starts[row]).text;
+  if (key === 'Home') { if (documentEdge) row = 0; column = 0; }
+  else if (key === 'End') { if (documentEdge) row = starts.length - 1; column = line().length; }
+  else if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'PageUp' || key === 'PageDown') {
+    const delta = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : key === 'PageUp' ? -page : page;
+    row = Math.max(0, Math.min(starts.length - 1, row + delta));
+    column = Math.min(column, line().length);
+  } else if (key === 'ArrowLeft') {
+    if (column > 0) { column--; if (/[\udc00-\udfff]/.test(line()[column])) column--; }
+    else if (row > 0) { row--; column = line().length; }
+  } else if (key === 'ArrowRight') {
+    if (column < line().length) column += (line().codePointAt(column) ?? 0) > 0xffff ? 2 : 1;
+    else if (row < starts.length - 1) { row++; column = 0; }
+  } else return null;
+  if (column > 0 && /[\udc00-\udfff]/.test(line()[column] ?? '')) column--;
+  return { row, column };
+}
+
+export function VirtualDiff({ diff, label = '统一差异内容', onReturn, onForward, searchScope }: {
+  diff: FileDiff; label?: string; onReturn?: () => void; onForward?: () => void; searchScope?: string;
+}) {
   const [viewport, size] = useElementSize();
   const [scrollTop, setScrollTop] = useState(0);
   const [selection, setSelection] = useState<DiffSelection | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [caret, setCaret] = useState<DiffPosition>({ row: 0, column: 0 });
+  const [keyboardCaret, setKeyboardCaret] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [matchIndex, setMatchIndex] = useState(-1);
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const index = useMemo(() => indexDiff(diff.kind === 'text' ? diff.text : ''), [diff]);
+  const matches = useMemo(() => {
+    if (!query) return [];
+    function* lines() { for (const start of index.starts) yield indexedDiffLine(diff.text, start).text; }
+    return findTextLines(lines(), query);
+  }, [diff, index, query]);
+  useShortcut('content.find', () => setSearchOpen(true), { scope: searchScope, priority: 30, target: () => root.current });
+  const closeSearch = () => { setSearchOpen(false); viewport.current?.focus({ preventScroll: true }); };
+  const revealMatch = (at: number) => {
+    const match = matches[at];
+    if (!match) return;
+    setMatchIndex(at); setKeyboardCaret(true);
+    select({ anchor: { row: match.row, column: match.column }, focus: { row: match.row, column: match.column + match.length } });
+  };
+  useEffect(() => { setMatchIndex(-1); if (matches.length) revealMatch(0); else if (searchOpen) select(null); }, [matches]);
   const { first, last } = diffRange(index.starts.length, Math.max(0, scrollTop - 4), size.height, diffRowHeight);
   const message = diff.kind === 'binary' ? '二进制文件' : diff.kind === 'tooLarge' ? '差异过大' : '无文本差异';
 
   function select(next: DiffSelection | null) {
     selectionRef.current = next;
     setSelection(next);
+    if (next) setCaret(next.focus);
   }
 
   function positionAt(x: number, y: number): DiffPosition {
@@ -85,6 +132,7 @@ export function VirtualDiff({ diff, label = '统一差异内容' }: { diff: File
     const bounds = panel.getBoundingClientRect();
     if (event.clientX >= bounds.left + panel.clientWidth || event.clientY >= bounds.top + panel.clientHeight) return;
     event.preventDefault();
+    setKeyboardCaret(false);
     panel.focus({ preventScroll: true });
     window.getSelection()?.removeAllRanges();
     const point = positionAt(event.clientX, event.clientY);
@@ -117,12 +165,31 @@ export function VirtualDiff({ diff, label = '统一差异内容' }: { diff: File
     return () => { cancelAnimationFrame(frame); drag.current = null; };
   }, [diff, index, dragging]);
 
-  useEffect(() => { select(null); }, [diff]);
+  useEffect(() => { select(null); setCaret({ row: 0, column: 0 }); setKeyboardCaret(false); }, [diff]);
+  useLayoutEffect(() => {
+    if (!keyboardCaret) return;
+    const panel = viewport.current;
+    if (!panel) return;
+    const top = caret.row * diffRowHeight + 4;
+    if (top < panel.scrollTop) panel.scrollTop = top;
+    else if (top + diffRowHeight > panel.scrollTop + panel.clientHeight) panel.scrollTop = top + diffRowHeight - panel.clientHeight;
+    setScrollTop(panel.scrollTop);
+    const marker = panel.querySelector<HTMLElement>('.diff-caret');
+    if (marker) {
+      const bounds = panel.getBoundingClientRect();
+      const position = marker.getBoundingClientRect();
+      if (position.left < bounds.left + 15) panel.scrollLeft -= bounds.left + 15 - position.left;
+      else if (position.right > bounds.left + panel.clientWidth - 15) panel.scrollLeft += position.right - bounds.left - panel.clientWidth + 15;
+    }
+  }, [caret, keyboardCaret, first, last]);
   useLayoutEffect(() => {
     if (drag.current) extend(drag.current.x, drag.current.y);
   }, [scrollTop]);
   const ordered = selection ? orderedDiffSelection(selection) : null;
-  return <div ref={viewport} className="panel-scroll diff-scroll" tabIndex={0} aria-label={label}
+  return <div ref={root} className="diff-content-root">{searchOpen && <SearchBar label={`查找${label}`} query={query} onQuery={setQuery}
+    onClose={closeSearch} count={`${matches.length ? matchIndex + 1 : 0} / ${matches.length}`}
+    onNext={backward => revealMatch((matchIndex + (backward ? matches.length - 1 : 1)) % matches.length)} />}
+  <div ref={viewport} className="panel-scroll diff-scroll" tabIndex={0} aria-label={label}
     onPointerDown={begin}
     onClick={event => {
       if (event.detail >= 2 && index.starts.length) selectWord(positionAt(event.clientX, event.clientY), event.detail >= 3);
@@ -142,16 +209,40 @@ export function VirtualDiff({ diff, label = '统一差异内容' }: { diff: File
     onPointerCancel={() => { drag.current = null; setDragging(false); }}
     onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
     onKeyDown={event => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.key.toLowerCase() === 'a' && index.starts.length) {
+      if (event.nativeEvent.isComposing || event.altKey) return;
+      if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey) {
+        const action = event.shiftKey ? onReturn : onForward;
+        if (action) { event.preventDefault(); action(); }
+        return;
+      }
+      const command = event.metaKey && !event.ctrlKey && !event.shiftKey;
+      if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        event.preventDefault();
+        const current = selectionRef.current;
+        if (current && (current.anchor.row !== current.focus.row || current.anchor.column !== current.focus.column)) select(null);
+        else onReturn?.();
+        return;
+      }
+      if (command && event.key.toLowerCase() === 'a' && index.starts.length) {
         event.preventDefault();
         const row = index.starts.length - 1;
         select({ anchor: { row: 0, column: 0 }, focus: { row, column: indexedDiffLine(diff.text, index.starts[row]).text.length } });
+        return;
       }
-      if (event.key.toLowerCase() === 'c' && selectionRef.current && navigator.clipboard?.writeText) {
+      if (command && event.key.toLowerCase() === 'c' && selectionRef.current && navigator.clipboard?.writeText) {
         event.preventDefault();
         void navigator.clipboard.writeText(selectedDiffText(diff.text, index.starts, selectionRef.current));
+        return;
       }
+      if (event.ctrlKey || event.metaKey && event.key !== 'Home' && event.key !== 'End') return;
+      const current = selectionRef.current?.focus ?? caret;
+      const next = moveDiffCaret(diff.text, index.starts, current, event.key,
+        Math.max(1, Math.floor(size.height / diffRowHeight)), event.metaKey);
+      if (!next) return;
+      event.preventDefault();
+      setKeyboardCaret(true);
+      setCaret(next);
+      select(event.shiftKey ? { anchor: selectionRef.current?.anchor ?? current, focus: next } : null);
     }}
     onCopy={event => {
       if (!selectionRef.current) return;
@@ -170,11 +261,18 @@ export function VirtualDiff({ diff, label = '统一差异内容' }: { diff: File
           const row = first + offset;
           const from = ordered && row >= ordered[0].row && row <= ordered[1].row ? row === ordered[0].row ? ordered[0].column : 0 : 0;
           const to = ordered && row >= ordered[0].row && row <= ordered[1].row ? row === ordered[1].row ? ordered[1].column : line.text.length : 0;
+          const cursor = keyboardCaret && caret.row === row ? caret.column : -1;
+          const boundaries = [...new Set([0, from, to, line.text.length, ...(cursor >= 0 ? [cursor] : [])])].sort((a, b) => a - b);
           return <code className={`diff-line diff-${line.tone}`} data-diff-row={row} key={start}>
-            {line.text.slice(0, from)}{to > from && <mark className="diff-text-selection">{line.text.slice(from, to)}</mark>}{line.text.slice(to)}{'\n'}
+            {boundaries.map((column, part) => <span key={column}>
+              {cursor === column && <span className="diff-caret" aria-hidden="true" />}
+              {column >= from && column < to
+                ? <mark className="diff-text-selection">{line.text.slice(column, boundaries[part + 1] ?? column)}</mark>
+                : line.text.slice(column, boundaries[part + 1] ?? column)}
+            </span>)}{'\n'}
           </code>;
         })}
         <span aria-hidden="true" className="diff-spacer" style={{ height: (index.starts.length - last) * diffRowHeight }} />
       </pre>}
-  </div>;
+  </div></div>;
 }

@@ -57,6 +57,10 @@
   color: var(--fg);
   font: inherit;
 }
+.repository-sidebar-search .content-search { padding: 6px; border: 1px solid var(--line); border-radius: 4px; }
+.repository-sidebar-search .content-search-row { flex-wrap: wrap; }
+.repository-sidebar-search .content-search input { flex-basis: 100%; width: 100%; }
+.repository-sidebar-search .content-search-count { margin-inline-end: auto; }
 .repository-ref-row {
   display: flex;
   align-items: center;
@@ -75,11 +79,11 @@
 .repository-ref-marker { display: flex; align-items: center; justify-content: center; flex: 0 0 13px; width: 13px; }
 .repository-ref-marker .icon { width: 13px; height: 13px; flex-basis: 13px; }
 .repository-ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repository-ref-row.is-current {
+.repository-ref-row.is-current { color: var(--fg); font-weight: 700; }
+.repository-ref-row.is-selected {
   border-left-color: var(--selection-accent);
   background: var(--selected);
   color: var(--selected-text);
-  font-weight: 700;
 }
 .repository-sidebar button:focus-visible, .repository-sidebar input:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .repository-flat-list { margin: 0; padding: 0; list-style: none; }

@@ -19,15 +19,15 @@ function targetFor(ref: RepositoryRef): Target {
   return { kind, name: ref.name, oid: ref.oid };
 }
 
-export function RefBadge({ refItem }: { refItem: RepositoryRef }) {
-  return <ReferencePopover refItem={refItem} />;
+export function RefBadge({ refItem, tabIndex = -1 }: { refItem: RepositoryRef; tabIndex?: number }) {
+  return <ReferencePopover refItem={refItem} tabIndex={tabIndex} />;
 }
 
 export function RefOverflow({ refs, hiddenCount }: { refs: RepositoryRef[]; hiddenCount: number }) {
   return hiddenCount > 0 ? <ReferencePopover refs={refs} hiddenCount={hiddenCount} /> : null;
 }
 
-function ReferencePopover(props: { refItem: RepositoryRef } | { refs: RepositoryRef[]; hiddenCount: number }) {
+function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: RepositoryRef[]; hiddenCount: number }) & { tabIndex?: number }) {
   const refItem = 'refItem' in props ? props.refItem : undefined;
   const refs = 'refs' in props ? props.refs : undefined;
   const hiddenCount = 'hiddenCount' in props ? props.hiddenCount : 0;
@@ -96,6 +96,7 @@ function ReferencePopover(props: { refItem: RepositoryRef } | { refs: Repository
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const focused = document.activeElement;
+      if (focused && focused !== document.body && !isInside(focused)) return;
       if (focused && isInside(focused) && !panel.contains(focused) && !trigger.contains(focused)) return;
       if (isInside(document.activeElement) || document.activeElement === document.body) {
         event.preventDefault();
@@ -117,8 +118,9 @@ function ReferencePopover(props: { refItem: RepositoryRef } | { refs: Repository
 
   return <>
     <button ref={triggerRef} className={refItem ? `ref-badge ref-${refItem.kind}` : 'ref-overflow-trigger'} type="button" title={refItem?.name}
+      tabIndex={props.tabIndex ?? -1}
       aria-label={refItem ? `查看引用 ${refItem.name}` : `查看此提交的全部引用（另有 ${hiddenCount} 个）`}
-      aria-expanded={open} aria-controls={open ? panelId : undefined} onKeyDown={(event) => event.stopPropagation()}
+      aria-expanded={open} aria-controls={open ? panelId : undefined}
       onDoubleClick={(event) => event.stopPropagation()} onContextMenu={event => {
         if (refItem) ops.showMenu(event, targetFor(refItem));
         else { event.preventDefault(); event.stopPropagation(); }
@@ -131,9 +133,18 @@ function ReferencePopover(props: { refItem: RepositoryRef } | { refs: Repository
       }}>
       {refItem ? <><Icon name={refItem.kind} /><span className="truncate">{shortRef(refItem)}</span></> : `+${hiddenCount}`}
     </button>
-    {open && createPortal(<section ref={panelRef} id={panelId} className="ref-overflow-panel" aria-labelledby={`${panelId}-title`} tabIndex={-1}
+    {open && createPortal(<section ref={panelRef} id={panelId} className="ref-overflow-panel" data-keyboard-overlay="true"
+      aria-labelledby={`${panelId}-title`} tabIndex={-1}
       onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
-      onDragStart={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+       onDragStart={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onKeyDown={event => {
+         if (event.key !== 'Tab' || event.metaKey || event.ctrlKey || event.altKey) return;
+         event.stopPropagation();
+        const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        event.preventDefault();
+        if (!buttons.length) { setOpen(false); triggerRef.current?.focus(); return; }
+        buttons[(index + (event.shiftKey ? buttons.length - 1 : 1)) % buttons.length]?.focus();
+      }}>
       <h3 id={`${panelId}-title`} className="ref-overflow-title">{detail ? '引用详情' : '引用'}</h3>
       {detail && target ? <>
         <dl className="ref-detail-fields">
@@ -145,7 +156,8 @@ function ReferencePopover(props: { refItem: RepositoryRef } | { refs: Repository
           {refs && <button type="button" onClick={() => setSelected(null)}>返回引用列表</button>}
           {menuItems(target, ops.context, ops.busy).map(({ action, label, danger, disabled }) =>
             action !== 'openFile' && action !== 'copyOid' && <button key={action} type="button" data-danger={danger} disabled={disabled} onClick={() => {
-              setOpen(false);
+               setOpen(false);
+               triggerRef.current?.focus({ preventScroll: true });
               ops.open(action, target);
             }}>{label}</button>)}
         </div>

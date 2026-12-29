@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './icons';
+import { shortcutAria, shortcutLabel, type ShortcutId } from './shortcut-keys';
 
-type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label'> & { icon: IconName; label: string; tooltip?: string };
+type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label'> & { icon: IconName; label: string; tooltip?: string; shortcut?: ShortcutId };
 
-export function IconButton({ icon, label, tooltip = label, className, ...props }: Props) {
+export function IconButton({ icon, label, tooltip = label, shortcut, className, ...props }: Props) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const tip = useRef<HTMLSpanElement>(null);
@@ -32,12 +33,13 @@ export function IconButton({ icon, label, tooltip = label, className, ...props }
   }, [visible, tooltip]);
 
   return <><button {...props} ref={button} type={props.type ?? 'button'} className={`icon-button${className ? ` ${className}` : ''}`}
-    aria-label={label} aria-describedby={visible ? [props['aria-describedby'], id].filter(Boolean).join(' ') : props['aria-describedby']}
+    aria-label={label} aria-keyshortcuts={shortcut ? shortcutAria(shortcut) : props['aria-keyshortcuts']}
+    aria-describedby={visible ? [props['aria-describedby'], id].filter(Boolean).join(' ') : props['aria-describedby']}
     onMouseEnter={event => { setHovered(true); props.onMouseEnter?.(event); }}
     onMouseLeave={event => { setHovered(false); props.onMouseLeave?.(event); }}
     onFocus={event => { setFocused(event.currentTarget.matches(':focus-visible')); props.onFocus?.(event); }}
     onBlur={event => { setFocused(false); props.onBlur?.(event); }}>
     <Icon name={icon} />
   </button>{visible && createPortal(<span ref={tip} id={id} role="tooltip" className="icon-button-tip"
-    style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>{tooltip}</span>, document.body)}</>;
+    style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>{tooltip}{shortcut && ` · ${shortcutLabel(shortcut)}`}</span>, document.body)}</>;
 }

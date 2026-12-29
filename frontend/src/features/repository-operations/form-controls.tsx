@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { listenOutsideInteraction, registerFloatingPanel } from '../../shared/outside-interaction';
+import { submitFormWithKeyboard } from '../../shared/form-keyboard';
 
 export type Choice = { value: string; label: string; disabled?: boolean; reason?: string };
 export const OperationActionsContext = createContext<{ cancel: ReactNode; progress: ReactNode } | null>(null);
@@ -68,6 +69,7 @@ export function SelectField({ label, choices, value, onChange, disabled, searcha
     };
   }, [opened, searchable]);
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || (event.shiftKey && event.key !== 'Tab')) return;
     if (!opened && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setOpen(); return; }
     if (!opened) return;
     if (event.key === 'Escape') {
@@ -96,7 +98,7 @@ export function SelectField({ label, choices, value, onChange, disabled, searcha
       disabled={disabled || !choices.length} onClick={() => opened ? setExpanded(false) : setOpen()} onKeyDown={keyDown}>
       <span id={`${id}-value`}>{choices[selected]?.label ?? '未选择'}</span><span aria-hidden="true">▾</span>
     </button>
-    {opened && <div ref={panel} className="operation-options" style={position} onKeyDown={keyDown}>
+    {opened && <div ref={panel} className="operation-options" data-keyboard-overlay="true" style={position} onKeyDown={keyDown}>
       {searchable && <input ref={search} className="operation-input operation-option-search" aria-label={`搜索${label}`} placeholder={searchPlaceholder}
         value={query} aria-controls={id} aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
         onChange={event => {
@@ -138,9 +140,8 @@ export function Fields({ children, onSubmit, busy, blocked, danger = false, conf
   children?: ReactNode; onSubmit: () => void; busy: boolean; blocked?: boolean; danger?: boolean; confirm?: string;
 }) {
   const actions = useContext(OperationActionsContext);
-  return <form className="operation-form" onKeyDown={event => {
-    if (danger && event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
-  }} onSubmit={event => { event.preventDefault(); if (!busy && !blocked) onSubmit(); }}>
+  return <form className="operation-form" onKeyDown={event => submitFormWithKeyboard(event, danger)}
+    onSubmit={event => { event.preventDefault(); if (!busy && !blocked) onSubmit(); }}>
     <fieldset disabled={busy}>{children}</fieldset>
     {actions?.progress}
     <footer className="operation-actions">

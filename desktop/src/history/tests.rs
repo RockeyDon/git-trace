@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
 
-struct TestRepo(Repository);
+pub(super) struct TestRepo(pub(super) Repository);
 
 impl TestRepo {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let base = std::env::temp_dir();
         let root = loop {
             let suffix = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
@@ -26,7 +26,7 @@ impl TestRepo {
         repo
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(super) fn git(&self, args: &[&str]) -> String {
         let result = self
             .0
             .git()

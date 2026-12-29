@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ancestors, canMove, childEntries, descendantCounts, firstEmptyPosition, validateLibrary, type Library } from './library';
+import { adjacentEmptyPosition, ancestors, canMove, childEntries, descendantCounts, firstEmptyPosition, validateLibrary, type Library } from './library';
 
 const library: Library = { version: 2, entries: [
   { id: 'folder', kind: 'folder', name: '分组', parentId: null, position: { column: 0, row: 0 } },
@@ -43,6 +43,16 @@ describe('project library contract', () => {
     expect(childEntries(library, 'nested').map(entry => entry.id)).toEqual(['project']);
     expect(firstEmptyPosition(library, null)).toEqual({ column: 2, row: 0 });
     expect(firstEmptyPosition(library, 'folder')).toEqual({ column: 1, row: 0 });
+  });
+
+  it('moves one grid cell only when it is empty and inside the nonnegative grid', () => {
+    const folder = library.entries[0];
+    expect(adjacentEmptyPosition(library, folder, 'ArrowRight')).toBeNull();
+    expect(adjacentEmptyPosition(library, folder, 'ArrowLeft')).toBeNull();
+    expect(adjacentEmptyPosition(library, folder, 'ArrowUp')).toBeNull();
+    expect(adjacentEmptyPosition(library, folder, 'ArrowDown')).toEqual({ column: 0, row: 1 });
+    expect(adjacentEmptyPosition(library, folder, 'Enter')).toBeNull();
+    expect(adjacentEmptyPosition(library, library.entries[3], 'ArrowRight')).toEqual({ column: 2, row: 0 });
   });
 
   it('rejects duplicate cells within one parent', () => {

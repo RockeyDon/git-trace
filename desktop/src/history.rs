@@ -27,6 +27,9 @@ const COMMIT_ARGS: &[&str] = &[
     "-z",
 ];
 
+mod search;
+pub use search::HistorySearch;
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct History {

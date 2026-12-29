@@ -47,6 +47,12 @@
 
 截图由真实前端界面生成，项目、提交记录、文件改动和终端输出使用演示数据。
 
+## 用键盘连续操作
+
+`⌘1～4` 开关侧栏、文件状态、提交历史和终端，加 `Shift` 打开并聚焦。文件列表方向键同步选择与差异，历史、文件和 Diff 之间可用 `Tab`、`Enter` 和 `Escape` 连续往返。
+
+`⌘F` 查找当前内容，`⌘/` 查看当前区域的快捷键与适用条件。完整行为和验收要求见[键盘交互规范](docs/keyboard-interaction.md)。
+
 ## 自己构建
 
 准备 Apple Silicon Mac、Xcode Command Line Tools、Node.js 22、pnpm 10 和 Rust（`aarch64-apple-darwin`）。
@@ -62,4 +68,4 @@ open artifacts/GitTrace.app
 
 构建产物为本地 `artifacts/GitTrace.app`，不会安装到 `/Applications`。目前只生成 `.app`，未提供 DMG 或 Apple 公证。
 
-安装 Google Chrome 后，执行 `pnpm test:e2e` 可运行界面用例并重新生成 README 截图。
+安装 Google Chrome，并执行一次 `pnpm exec playwright install webkit` 后，运行 `pnpm test:e2e` 可验证界面、鼠标与键盘接续，并重新生成 README 截图。

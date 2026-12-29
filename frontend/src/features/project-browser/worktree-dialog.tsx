@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listenOutsideInteraction } from '../../shared/outside-interaction';
+import { submitFormWithKeyboard } from '../../shared/form-keyboard';
 import { SelectField } from '../repository-operations/form-controls';
 import type { Library, LibraryEntry } from './library';
 import { projectNameError } from './project';
@@ -26,6 +27,7 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
   const browse = useRef<HTMLButtonElement>(null);
   const restoreBrowseFocus = useRef(false);
   const focusBranchMode = useRef(false);
+  const userNavigated = useRef(false);
   const nameEdited = useRef(false);
   const folderEdited = useRef(false);
   const branchDrafts = useRef({ new: '', existing: '' });
@@ -91,7 +93,7 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
   }, [removing, reload, state.entry.id]);
   useLayoutEffect(() => {
     if (loading || removing || !context) return;
-    if (document.activeElement === cancel.current || document.activeElement === dialog.current || document.activeElement === document.body) {
+    if (!userNavigated.current && (document.activeElement === cancel.current || document.activeElement === dialog.current || document.activeElement === document.body)) {
       branchInput.current?.focus({ preventScroll: true });
     }
   }, [context, loading, removing]);
@@ -181,6 +183,11 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
   return createPortal(<dialog ref={dialog} className="operation-dialog library-dialog worktree-dialog" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form ref={form} className="operation-dialog-content" aria-busy={busy || loading}
+      onFocusCapture={event => {
+        const target = event.target as EventTarget;
+        if (target instanceof HTMLElement && target !== cancel.current) userNavigated.current = true;
+      }}
+      onKeyDown={event => submitFormWithKeyboard(event, removing)}
       onSubmit={event => { event.preventDefault(); if (!blocked) void submit(); }}>
       <header><h2 id={titleId} data-danger={removing || undefined}>{title}</h2>
         <p className="operation-target-name library-dialog-target">{state.entry.name}</p></header>

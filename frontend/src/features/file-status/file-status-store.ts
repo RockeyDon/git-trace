@@ -32,7 +32,7 @@ const idle = { kind: 'idle' } as const;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const entryPath = (entry: Entry) => entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path;
 
-function matchSelection(entries: Entry[], selected: Entry | null) {
+function matchSelection(entries: Entry[], selected: Entry | null, previousIndex: number) {
   if (selected) {
     const same = entries.find(({ path, group }) => path === selected.path && group === selected.group);
     if (same) return same;
@@ -43,7 +43,8 @@ function matchSelection(entries: Entry[], selected: Entry | null) {
       ?? (selected.oldPath && entries.find(({ path }) => path === selected.oldPath));
     if (related) return related;
   }
-  return entries[0] ?? null;
+  const orderedEntries = groups.flatMap(({ group }) => entries.filter(entry => entry.group === group));
+  return orderedEntries[Math.max(0, Math.min(previousIndex, orderedEntries.length - 1))] ?? null;
 }
 
 export function createFileStatusStore(api: StatusApi = statusApi) {
@@ -56,6 +57,8 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
   let diffInFlight: number | undefined;
   let backgroundRefresh: Promise<void> | undefined;
   let selectionRequest = 0;
+  let repositoryBusy = false;
+  let writeReserved = false;
 
   function update(patch: Partial<PanelState>) {
     state = { ...state, ...patch };
@@ -63,7 +66,8 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
   }
 
   async function loadDiff(entry = state.selected, quiet = false) {
-    if (!active || !state.snapshot || state.loading || state.operation !== null || state.loadError !== null || !entry || !state.snapshot.entries.includes(entry)) return;
+    if (!active || !state.snapshot || state.loading || state.operation !== null || repositoryBusy || state.loadError !== null
+      || !entry || !state.snapshot.entries.includes(entry)) return;
     const request = ++diffRequest;
     diffInFlight = request;
     const { snapshotId } = state.snapshot;
@@ -81,22 +85,25 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
   }
 
   function acceptSnapshot(snapshot: Snapshot, preferred = state.selected, preserveDiff = false) {
-    const selected = matchSelection(snapshot.entries, preferred);
+    const previousEntries = groups.flatMap(({ group }) => state.snapshot?.entries.filter(entry => entry.group === group) ?? []);
+    const previousIndex = state.selected ? previousEntries.indexOf(state.selected) : 0;
+    const selected = matchSelection(snapshot.entries, preferred, previousIndex);
     const same = selected && preferred && selected.path === preferred.path && selected.group === preferred.group && selected.oldPath === preferred.oldPath;
     update({ snapshot, selected, loading: false, loadError: null, operation: null, diff: preserveDiff && same ? state.diff : idle });
     return Boolean(preserveDiff && same && (state.diff.kind === 'ready' || state.diff.kind === 'error'));
   }
 
   async function refresh(clearActionError = true, preferred = state.selected, quiet = false) {
-    if (!active || state.operation !== null) return;
+    if (!active || state.operation !== null || repositoryBusy) return;
     if (quiet && (state.loading || diffInFlight === diffRequest)) return;
     const request = ++statusRequest;
+    const selection = selectionRequest;
     ++diffRequest;
     if (!quiet) update({ loading: true, loadError: null, diff: idle, actionError: clearActionError ? null : state.actionError });
     try {
       const snapshot = await api.loadStatus();
       if (request !== statusRequest) return;
-      const preserveDiff = acceptSnapshot(snapshot, preferred, quiet);
+      const preserveDiff = acceptSnapshot(snapshot, selection === selectionRequest ? preferred : state.selected, quiet);
       void loadDiff(undefined, preserveDiff);
     } catch (error) {
       if (request === statusRequest) update({ loading: false, loadError: errorMessage(error) });
@@ -108,6 +115,13 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
   }
 
   async function changeStage(entry: Entry) {
+    if (!active || state.loading || state.operation !== null || repositoryBusy || writeReserved || state.loadError !== null || !entry.actionable) return;
+    writeReserved = true;
+    try { await executeStage(entry); }
+    finally { writeReserved = false; }
+  }
+
+  async function executeStage(entry: Entry) {
     const startedIn = opening;
     if (backgroundRefresh) {
       await backgroundRefresh;
@@ -120,21 +134,24 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
       entry = latest;
     }
     const { snapshot, selected } = state;
-    if (!active || !snapshot || state.loading || state.operation !== null || state.loadError !== null || !entry.actionable || !snapshot.entries.includes(entry)) return;
+    if (!active || !snapshot || state.loading || state.operation !== null || repositoryBusy || state.loadError !== null
+      || !entry.actionable || !snapshot.entries.includes(entry)) return;
     const staged = entry.group === 'unstaged';
     const target: Group = staged ? 'staged' : 'unstaged';
     const preferred = selected?.id === entry.id ? { ...entry, group: target } : selected;
+    const selection = selectionRequest;
     ++diffRequest;
-    update({ operation: entry.id, actionError: null });
+    update({ operation: entry.id, actionError: null, diff: state.selected ? { kind: 'pending' } : idle });
     try {
       const next = await api.setStaged(snapshot.snapshotId, entry.id, staged);
       if (active && startedIn === opening) {
-        acceptSnapshot(next, preferred);
+        acceptSnapshot(next, selection === selectionRequest ? preferred : state.selected);
         void loadDiff();
       } else {
         // The operation may have completed after a reopen. Load that opening's own status before displaying a result.
-        update({ operation: null, selected: preferred, diff: idle });
-        if (active) await refresh(false, preferred);
+        const currentSelection = selection === selectionRequest ? preferred : state.selected;
+        update({ operation: null, selected: currentSelection, diff: idle });
+        if (active) await refresh(false, currentSelection);
       }
     } catch (error) {
       update({ operation: null, actionError: `${staged ? '暂存' : '取消暂存'}失败：${errorMessage(error)}` });
@@ -143,16 +160,23 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
   }
 
   async function changeGroupStage(group: Group, staged: boolean) {
+    if (!active || state.loading || state.operation !== null || repositoryBusy || writeReserved || state.loadError !== null) return;
+    writeReserved = true;
+    try { await executeGroupStage(group, staged); }
+    finally { writeReserved = false; }
+  }
+
+  async function executeGroupStage(group: Group, staged: boolean) {
     const startedIn = opening;
     if (backgroundRefresh) {
       await backgroundRefresh;
       if (!active || startedIn !== opening) return;
     }
     const snapshot = state.snapshot;
-    if (!active || !snapshot || state.loading || state.operation !== null || state.loadError !== null) return;
+    if (!active || !snapshot || state.loading || state.operation !== null || repositoryBusy || state.loadError !== null) return;
     if (!snapshot.entries.some(entry => entry.group === group && entry.actionable)) return;
     ++diffRequest;
-    update({ operation: `group-${group}`, actionError: null });
+    update({ operation: `group-${group}`, actionError: null, diff: state.selected ? { kind: 'pending' } : idle });
     try {
       const next = await api.setGroupStaged(snapshot.snapshotId, group, staged);
       if (active && startedIn === opening) {
@@ -181,6 +205,13 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
       update({ snapshot: null, diff: idle, loading: false });
     },
     refresh: () => refresh(),
+    setRepositoryBusy(busy: boolean) {
+      if (repositoryBusy === busy) return;
+      repositoryBusy = busy;
+      ++diffRequest;
+      if (busy) update({ diff: state.selected ? { kind: 'pending' } : idle });
+      else if (active) void refresh(false);
+    },
     poll() {
       if (backgroundRefresh) return;
       const pending = refresh(false, state.selected, true).finally(() => { if (backgroundRefresh === pending) backgroundRefresh = undefined; });
@@ -188,15 +219,14 @@ export function createFileStatusStore(api: StatusApi = statusApi) {
       return pending;
     },
     async select(entry: Entry) {
-      const request = ++selectionRequest;
-      if (backgroundRefresh) {
-        await backgroundRefresh;
-        if (request !== selectionRequest) return;
-        const latest = latestEntry(entry);
-        if (!latest) return;
-        entry = latest;
-      }
-      if (state.selected?.id !== entry.id || state.diff.kind === 'idle') return loadDiff(entry);
+      if (!active || !state.snapshot) return;
+      const latest = latestEntry(entry);
+      if (!latest) return;
+      if (state.selected === latest && state.diff.kind !== 'idle') return;
+      ++selectionRequest;
+      ++diffRequest;
+      update({ selected: latest, diff: { kind: 'pending' } });
+      if (!backgroundRefresh) return loadDiff(latest);
     },
     retryDiff: () => loadDiff(),
     changeStage,

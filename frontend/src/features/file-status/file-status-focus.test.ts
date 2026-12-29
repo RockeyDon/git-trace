@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextStatusFocus } from './file-status-focus';
+import { statusFocusIndex, statusNavigationIndex } from './file-status-focus';
 import type { Entry } from './file-status-store';
 
 const entries: Entry[] = Array.from({ length: 10000 }, (_, index) => ({
@@ -7,20 +7,29 @@ const entries: Entry[] = Array.from({ length: 10000 }, (_, index) => ({
 }));
 
 describe('virtual file status keyboard order', () => {
-  it('visits both targets and crosses rows outside the mounted viewport in either direction', () => {
-    expect(nextStatusFocus(entries, { index: 4998, part: 'file' }, false, false)).toEqual({ index: 4998, part: 'stage' });
-    expect(nextStatusFocus(entries, { index: 4998, part: 'stage' }, false, false)).toEqual({ index: 4999, part: 'file' });
-    expect(nextStatusFocus(entries, { index: 5001, part: 'file' }, true, false)).toEqual({ index: 5000, part: 'file' });
-    expect(nextStatusFocus(entries, { index: 5000, part: 'file' }, true, false)).toEqual({ index: 4999, part: 'stage' });
-    expect(nextStatusFocus(entries, { index: 4999, part: 'stage' }, true, false)).toEqual({ index: 4999, part: 'file' });
+  it('navigates virtual rows and leaves Tab to the browser', () => {
+    expect(statusNavigationIndex(10000, 4, 'PageDown', 24)).toBe(28);
+    expect(statusNavigationIndex(10000, 4, 'PageUp', 24)).toBe(0);
+    expect(statusNavigationIndex(10000, 4999, 'ArrowDown', 24)).toBe(5000);
+    expect(statusNavigationIndex(10000, 9999, 'ArrowDown', 24)).toBe(9999);
+    expect(statusNavigationIndex(10000, 5, 'Home', 24)).toBe(0);
+    expect(statusNavigationIndex(10000, 5, 'End', 24)).toBe(9999);
+    expect(statusNavigationIndex(10000, 5, 'Tab', 24)).toBeNull();
+    expect(statusNavigationIndex(0, 0, 'Home', 24)).toBeNull();
   });
 
-  it('skips unavailable stage actions and respects list boundaries', () => {
-    expect(nextStatusFocus(entries, { index: 5000, part: 'file' }, false, false)).toEqual({ index: 5001, part: 'file' });
-    expect(nextStatusFocus(entries, { index: 4, part: 'file' }, false, true)).toEqual({ index: 5, part: 'file' });
-    expect(nextStatusFocus(entries, { index: 4, part: 'file' }, true, true)).toEqual({ index: 3, part: 'file' });
-    expect(nextStatusFocus(entries, { index: 0, part: 'file' }, true, false)).toBeNull();
-    expect(nextStatusFocus(entries, { index: 9999, part: 'stage' }, false, false)).toBeNull();
-    expect(nextStatusFocus([], { index: 0, part: 'file' }, false, false)).toBeNull();
+  it('retains the focused group when a file has staged and unstaged changes', () => {
+    const file = entries[0];
+    const otherGroup: Entry = { ...file, id: 'other', group: 'unstaged' };
+    expect(statusFocusIndex([file, otherGroup], otherGroup, 0)).toBe(1);
+    expect(statusFocusIndex([file, { ...otherGroup, id: 'refreshed' }], otherGroup, 0)).toBe(1);
+  });
+
+  it('restores moved files or the nearest remaining row after disappearance', () => {
+    const file = entries[0];
+    const moved: Entry = { ...file, id: 'moved', group: 'unstaged' };
+    expect(statusFocusIndex([entries[1], moved], file, 0)).toBe(1);
+    expect(statusFocusIndex(entries.slice(1, 4), file, 5)).toBe(2);
+    expect(statusFocusIndex([], file, 0)).toBe(-1);
   });
 });

@@ -1,14 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { useElementSize } from '../../shared/element-size';
 import { ResizeHandle } from '../../shared/resize-handle';
 import { setTerminalDrag } from '../../shared/terminal-drag';
+import { withinFloatingBoundary } from '../../shared/outside-interaction';
+import { useShortcut } from '../../shared/shortcuts';
 import { useRepositoryOperations, type Target } from '../repository-operations';
 import { shortOid, shortRef } from './format';
 import type { GraphRow } from './graph';
 import { historyPageSize } from './history';
-import type { History, HistorySnapshot, HistoryStore, RepositoryRef } from './history';
+import type { CommitEntry, History, HistoryCursor, HistorySnapshot, HistoryStore, RepositoryRef } from './history';
 import { RefBadge, RefOverflow } from './ref-overflow';
+import { focusHistoryPart } from './navigation';
 
 const graphRowHeight = 30;
 const graphPadding = 12;
@@ -55,13 +58,28 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
   }, [repo.refs]);
   const [viewport, viewSize] = useElementSize();
   const [scrollTop, setScrollTop] = useState(0);
+  const [focusedRow, setFocusedRow] = useState<{ index: number; commit: CommitEntry; graph: GraphRow; cursor: HistoryCursor } | null>(null);
   const [customWidths, setCustomWidths] = useState<number[] | null>(null);
   const columnWidths = customWidths ?? columns.map(({ width, min, max }, index) => index !== 1 || !viewSize.width
     ? width : Math.min(max, Math.max(min, viewSize.width - fixedColumnWidth)));
   const first = Math.max(0, Math.floor(scrollTop / graphRowHeight) - overscan);
   const last = Math.min(rowCount, Math.ceil((scrollTop + viewSize.height) / graphRowHeight) + overscan);
   const visible = Array.from({ length: Math.max(0, last - first) }, (_, offset) => first + offset);
+  const pinned = focusedRow?.cursor === repo.cursor ? focusedRow : null;
+  if (pinned && pinned.index < rowCount && !visible.includes(pinned.index)) visible.push(pinned.index);
+  visible.sort((a, b) => a - b);
   const idleScrollTop = useRef(0);
+  const selectedCommit = () => {
+    const index = store.getSnapshot().selectedIndex;
+    return store.getSnapshot().pages.get(Math.floor(index / historyPageSize) * historyPageSize)?.commits[index % historyPageSize];
+  };
+  useShortcut('selection.copy', event => {
+    if (event.target !== viewport.current) return false;
+    const commit = selectedCommit();
+    if (!commit) return false;
+    void ops.copyOid({ kind: 'commit', name: commit.oid, oid: commit.oid });
+    return true;
+  }, { enabled: open, scope: 'history', target: () => viewport.current });
 
   useLayoutEffect(() => store.bindViewport(() => {
     const panel = viewport.current;
@@ -89,20 +107,55 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
   }, [selectedIndex, state.selectionVersion, viewport, open, viewSize.height]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && event.key !== 'Home' && event.key !== 'End') return;
+    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (event.key === 'Tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
+      || event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault(); focusHistoryPart(viewport.current, 'files'); return;
+    }
+    const menuKey = event.key === 'ContextMenu' && !event.shiftKey && !event.ctrlKey
+      || event.key === 'F10' && event.shiftKey && !event.ctrlKey || event.key === 'Enter' && event.ctrlKey && !event.shiftKey;
+    if (menuKey && !event.metaKey && !event.altKey) {
+      const commit = selectedCommit();
+      if (commit) {
+        event.preventDefault();
+        const anchor = document.getElementById(`commit-row-${store.getSnapshot().selectedIndex}`) ?? event.currentTarget;
+        ops.showMenuAt(anchor, { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents });
+      }
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) return;
     event.preventDefault();
     const current = store.getSnapshot().selectedIndex;
     if (event.key === 'ArrowDown' && current === rowCount - 1 && repo.nextCursor) {
       void store.loadNextPage(selected ?? undefined);
       return;
     }
-    const offset = event.key === 'ArrowUp' ? -1 : 1;
+    const page = Math.max(1, Math.floor((viewport.current?.clientHeight ?? graphRowHeight) / graphRowHeight) - 1);
+    const offset = (event.key === 'ArrowUp' || event.key === 'PageUp' ? -1 : 1) * (event.key.startsWith('Page') ? page : 1);
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? rowCount - 1 : Math.max(0, Math.min(rowCount - 1, current + offset));
     void store.selectIndex(index);
   }
 
-  return <div ref={viewport} className="history-scroll" tabIndex={0} role="grid" aria-labelledby="history-heading" onKeyDown={move}
+  return <div ref={viewport} className="history-scroll" data-keyboard-scope="history" tabIndex={0} role="grid" aria-labelledby="history-heading" onKeyDown={move}
+    onContextMenu={event => {
+      if (event.target !== event.currentTarget) return;
+      const commit = selectedCommit();
+      if (commit) ops.showMenu(event, { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents });
+    }}
+    onFocusCapture={event => {
+      const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-commit-index]') : null;
+      if (!row) { if (event.target === event.currentTarget) setFocusedRow(null); return; }
+      const index = Number(row.dataset.commitIndex);
+      const page = pages.get(Math.floor(index / historyPageSize) * historyPageSize);
+      const commit = page?.commits[index % historyPageSize];
+      const graph = page?.graphRows[index % historyPageSize];
+      if (commit && graph) setFocusedRow(previous => previous?.index === index && previous.cursor === repo.cursor
+        ? previous : { index, commit, graph, cursor: repo.cursor });
+    }} onBlur={event => {
+      const root = event.currentTarget;
+      requestAnimationFrame(() => { if (!withinFloatingBoundary(document.activeElement, [root])) setFocusedRow(null); });
+    }}
     onScroll={({ currentTarget: panel }) => {
       setScrollTop(panel.scrollTop);
       if (idleScrollTop.current !== panel.scrollTop) {
@@ -120,27 +173,28 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
       <div className="grid-row grid-header" role="row" aria-rowindex={1}>
         {columns.map(({ label, name, min, max }, index) => <div key={name} role="columnheader" aria-label={name} className="grid-heading">
           <span className="truncate" title={name}>{label}</span>
-          <ResizeHandle axis="x" className="column-handle" label={`调整${name}列宽`} value={columnWidths[index]} min={min} max={max}
+          <ResizeHandle axis="x" tabIndex={-1} className="column-handle" label={`调整${name}列宽`} value={columnWidths[index]} min={min} max={max}
             onChange={(width) => setCustomWidths((previous) => (previous ?? columnWidths).map((value, i) => i === index ? width : value))} />
         </div>)}
       </div>
-      <div aria-hidden="true" style={{ height: first * graphRowHeight }} />
-      {visible.map((index) => {
+      {visible.map((index, position) => {
         const page = pages.get(Math.floor(index / historyPageSize) * historyPageSize);
-        const commit = page?.commits[index % historyPageSize];
-        if (!commit) return <div className="grid-row commit-placeholder" key={index} role="row" aria-rowindex={index + 2}>
+        const commit = page?.commits[index % historyPageSize] ?? (pinned?.index === index ? pinned.commit : undefined);
+        const graph = page?.graphRows[index % historyPageSize] ?? (pinned?.index === index ? pinned.graph : undefined);
+        const spacer = <div aria-hidden="true" style={{ height: (index - (visible[position - 1] ?? -1) - 1) * graphRowHeight }} />;
+        if (!commit) return <Fragment key={index}>{spacer}<div className="grid-row commit-placeholder" role="row" aria-rowindex={index + 2}>
           <span /><span role="gridcell">{nextPage.kind === 'error'
             ? <button type="button" title={nextPage.message} onClick={() => void store.ensureRange(first, last)}>读取失败，重试</button> : '读取中…'}</span>
-        </div>;
+        </div></Fragment>;
         const isActive = commit.oid === selected;
         const commitRefs = refs.get(commit.oid);
         const target: Target = { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents };
-        return <div key={commit.oid} id={`commit-row-${index}`}
+        return <Fragment key={commit.oid}>{spacer}<div id={`commit-row-${index}`} data-commit-index={index}
           className={`grid-row commit-row${isActive ? ' selected' : ''}`} role="row" aria-selected={isActive} aria-rowindex={index + 2}
           onClick={() => { store.selectCommit(commit.oid); viewport.current?.focus({ preventScroll: true }); }}
           onDoubleClick={() => ops.open('checkout', target)} onContextMenu={event => ops.showMenu(event, target)}
           draggable onDragStart={event => setTerminalDrag(event.dataTransfer, { kind: 'text', text: commit.oid })}>
-          <span role="gridcell" className="graph-clip"><GraphCell row={page!.graphRows[index % historyPageSize]} width={columnWidths[0]} /></span>
+          <span role="gridcell" className="graph-clip">{graph && <GraphCell row={graph} width={columnWidths[0]} />}</span>
           <span role="gridcell" className="subject-cell" title={commitRefs ? `${commit.subject}\n${commitRefs.map(({ name }) => name).join(' · ')}` : commit.subject}>
             {(commit.oid === repo.head || commitRefs) && <span className="ref-stack">
               {commit.oid === repo.head && <span className="ref-badge ref-head">HEAD</span>}
@@ -153,9 +207,9 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
           <span role="gridcell" className="mono oid-cell" title={commit.oid}>{shortOid(commit.oid)}</span>
           <span role="gridcell" className="truncate" title={commit.author}>{commit.author}</span>
           <time role="gridcell" className="date-cell truncate" dateTime={commit.date} title={commit.date}>{compactDate(commit.date)}</time>
-        </div>;
+        </div></Fragment>;
       })}
-      <div aria-hidden="true" style={{ height: (rowCount - last) * graphRowHeight }} />
+      <div aria-hidden="true" style={{ height: Math.max(0, rowCount - (visible.at(-1) ?? -1) - 1) * graphRowHeight }} />
       {(repo.nextCursor || nextPage.kind === 'error') && <div className="history-more">
         {nextPage.kind === 'pending' ? <span role="status">加载中…</span> : <>
           {nextPage.kind === 'error' && <span role="alert" title={nextPage.message}>加载提交失败</span>}

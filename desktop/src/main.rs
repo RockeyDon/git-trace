@@ -14,7 +14,7 @@ mod worktree_commands;
 mod worktrees;
 
 use file_status::FileStatus;
-use history::{CommitDetail, Cursor, History, HistoryFilter, HistoryLocation};
+use history::{CommitDetail, Cursor, History, HistoryFilter, HistoryLocation, HistorySearch};
 use project_windows::{ProjectRuntime, ProjectWindows};
 use repository::FileDiff;
 use sidebar::{LocalBranches, RepositoryInfo, SidebarRef, StashEntry};
@@ -41,6 +41,21 @@ async fn locate_history(
 ) -> Result<Option<HistoryLocation>, String> {
     run_git(window, move |project| {
         project.repository.locate_history(&oid, cursor)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn search_history(
+    window: tauri::WebviewWindow,
+    snapshot: Cursor,
+    query: String,
+    position: usize,
+) -> Result<HistorySearch, String> {
+    run_git(window, move |project| {
+        project
+            .repository
+            .search_history(snapshot, &query, position)
     })
     .await
 }
@@ -260,6 +275,7 @@ fn main() {
             worktree_commands::worktree_pick_directory,
             load_history,
             locate_history,
+            search_history,
             open_repository_directory,
             open_worktree_file,
             operations::operation_context,

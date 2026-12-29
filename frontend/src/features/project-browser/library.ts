@@ -92,6 +92,14 @@ export function firstEmptyPosition(library: Library, parentId: string | null): L
   }
 }
 
+export function adjacentEmptyPosition(library: Library, entry: LibraryEntry, direction: string): LibraryPosition | null {
+  const offsets: Record<string, number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  const offset = offsets[direction];
+  if (!offset) return null;
+  const position = { column: entry.position.column + offset[0], row: entry.position.row + offset[1] };
+  return canMove(library, entry.id, entry.parentId, position) ? position : null;
+}
+
 export function childEntries(library: Library, parentId: string | null): LibraryEntry[] {
   return library.entries.filter(entry => entry.parentId === parentId).sort((a, b) =>
     a.position.row - b.position.row || a.position.column - b.position.column || a.id.localeCompare(b.id));

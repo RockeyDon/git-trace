@@ -75,3 +75,13 @@ button.ref-badge:hover, button.ref-badge[aria-expanded='true'] { box-shadow: ins
 .file-panel .file-list { padding: 3px 0; }
 .commit-files-scroll, .diff-panel .diff-scroll { overflow-anchor: none; }
 .virtual-file-list .file-row { height: 27px; min-height: 27px; box-sizing: border-box; }
+.history-file-browser { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.history-file-browser > .commit-files-scroll { flex: 1 1 auto; min-height: 0; }
+.history-more-actions { flex: none; padding: 8px; border-bottom: 1px solid var(--line); background: var(--panel-header); }
+.history-more-actions > div { display: flex; flex-wrap: wrap; gap: 5px; margin-block: 4px; }
+.history-more-actions button, .history-search button { color: var(--fg); background: var(--canvas); border: 1px solid var(--line); border-radius: 4px; }
+.history-search { flex: none; max-height: 45%; overflow: auto; border-bottom: 1px solid var(--line); background: var(--canvas); }
+.history-search > p { padding: 4px 10px; color: var(--muted); font-size: var(--font-size-small); }
+.history-search ul { list-style: none; margin: 0; padding: 4px 8px; }
+.history-search li button { width: 100%; text-align: left; padding: 4px 6px; }
+.history-search [aria-current="true"] { background: var(--selected); color: var(--selected-text); }

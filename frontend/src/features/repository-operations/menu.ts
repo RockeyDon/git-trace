@@ -1,4 +1,5 @@
 import type { Context, OperationKind, Target, TargetKind } from './types';
+import { shortcutAria, shortcutLabel } from '../../shared/shortcuts';
 
 export const labels: Record<OperationKind, string> = {
   checkout: '检出', pull: '拉取', merge: '合并到当前分支', rebase: '将当前分支变基到此处', push: '推送', track: '设置上游', rename: '重命名分支',
@@ -28,6 +29,8 @@ export function menuItems(target: Target, context: Context | null, busy = false)
     && Boolean(context?.branches.find(item => item.name === target.name)?.worktree);
   return menus[target.kind].map(action => ({
     action,
+    shortcut: action === 'copyOid' ? shortcutLabel('selection.copy') : undefined,
+    shortcutAria: action === 'copyOid' ? shortcutAria('selection.copy') : undefined,
     label: action === 'copyOid' ? '复制 ID' : action === 'openFile' ? '打开' : action === 'pull' && target.kind === 'remoteBranch'
       ? `拉取到 ${head}` : action === 'checkout' ? `检出 ${target.kind === 'commit' ? target.name.slice(0, 8) : branch}`
       : action === 'merge' ? `合并到 ${head}` : action === 'rebase' ? `变基到 ${target.kind === 'commit' ? target.name.slice(0, 8) : branch}` : labels[action],

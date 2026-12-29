@@ -29,17 +29,52 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
   const { kind, target, context, error } = dialog;
   const ref = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const progressRegion = useRef<HTMLElement>(null);
+  const userMoved = useRef(false);
+  const initialized = useRef(false);
+  const previouslyBusy = useRef(false);
+  const executionOrigin = useRef<HTMLElement | null>(null);
+  const executionSelection = useRef<{ start: number; end: number } | null>(null);
   const destructive = dangerous.has(kind);
   const title = useId();
   useLayoutEffect(() => {
     const modal = ref.current!;
     modal.showModal();
-    if (destructive) cancel.current?.focus({preventScroll: true});
+    cancel.current?.focus({preventScroll: true});
     return () => modal.close();
   }, [destructive]);
   useLayoutEffect(() => {
-    if (destructive) cancel.current?.focus({ preventScroll: true });
-  }, [destructive, Boolean(context)]);
+    const element = ref.current;
+    if (!element) return;
+    const moved = (event: Event) => { if (event.isTrusted) userMoved.current = true; };
+    element.addEventListener('keydown', moved, true);
+    element.addEventListener('pointerdown', moved, true);
+    return () => {
+      element.removeEventListener('keydown', moved, true);
+      element.removeEventListener('pointerdown', moved, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!context || initialized.current) return;
+    initialized.current = true;
+    if (destructive) { cancel.current?.focus({ preventScroll: true }); return; }
+    if (userMoved.current) return;
+    ref.current?.querySelector<HTMLElement>('input:not([readonly]):not(:disabled), textarea:not([readonly]):not(:disabled), [role="combobox"]')
+      ?.focus({ preventScroll: true });
+  }, [context, destructive]);
+  useLayoutEffect(() => {
+    if (busy) cancel.current?.focus({ preventScroll: true });
+    else if (previouslyBusy.current && error) {
+      const field = ref.current?.querySelector<HTMLElement>('input:not([readonly]):not(:disabled), textarea:not([readonly]):not(:disabled)');
+      const origin = executionOrigin.current;
+      const target = destructive ? cancel.current : origin?.isConnected && !origin.matches(':disabled') ? origin : field ?? cancel.current;
+      target?.focus({ preventScroll: true });
+      if (executionSelection.current && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+        target.setSelectionRange(executionSelection.current.start, executionSelection.current.end);
+      }
+    }
+    previouslyBusy.current = busy;
+  }, [busy, error, destructive]);
   const Form = forms[kind];
   const conflict = context?.state && kind !== 'continue' && kind !== 'abort';
   const branchMoved = context && target?.oid && (target.kind === 'localBranch' || target.kind === 'remoteBranch')
@@ -47,17 +82,23 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
   const showForm = context && !conflict && !branchMoved && !dialog.requiresReselection;
   const usesIdentity = ['pull', 'merge', 'rebase', 'revert', 'continue', 'createStash', 'createTag'].includes(kind)
     || (kind === 'discard' && target?.group === 'staged');
-  const cancelAction = <button ref={cancel} className="operation-button" type="button" onClick={busy ? onCancelExecution : onClose}
-    disabled={busy && (cancellation?.phase === 'requesting' || cancellation?.phase === 'accepted')}>
+  const cancelPending = busy && (cancellation?.phase === 'requesting' || cancellation?.phase === 'accepted');
+  const cancelAction = <button ref={cancel} className="operation-button" type="button" aria-disabled={cancelPending}
+    onClick={busy ? () => { if (!cancelPending) onCancelExecution(); } : onClose}>
     {busy ? cancellation?.phase === 'accepted' ? '等待结束…' : cancellation?.phase === 'requesting' ? '正在请求取消…' : '取消执行' : error ? '关闭' : '取消'}
   </button>;
-  const progressContent = busy && <section className="operation-progress" aria-label="操作进度" aria-busy="true">
+  const progressContent = busy && <section ref={progressRegion} tabIndex={-1} className="operation-progress" aria-label="操作进度" aria-busy="true">
     <span role="status">{progress.at(-1) || '正在执行…'}</span>
     {cancellation?.phase === 'warning' && <p className="operation-note" data-danger role="alert">{cancellation.message}</p>}
     {cancellation?.phase === 'accepted' && <p role="status">已请求取消，正在等待执行结束。已完成的改动不会自动撤销。</p>}
     {progress.length > 1 && <details><summary>查看输出</summary><pre>{progress.join('\n')}</pre></details>}
   </section>;
-  return createPortal(<dialog ref={ref} className="operation-dialog" aria-labelledby={title} onCancel={event => {
+  return createPortal(<dialog ref={ref} className="operation-dialog" data-keyboard-overlay="true" aria-labelledby={title} onSubmitCapture={() => {
+    const active = document.activeElement;
+    executionOrigin.current = active instanceof HTMLElement ? active : null;
+    executionSelection.current = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+      ? { start: active.selectionStart ?? 0, end: active.selectionEnd ?? 0 } : null;
+  }} onCancel={event => {
     event.preventDefault(); if (!busy) onClose();
   }}>
     <div className="operation-dialog-content">

@@ -21,6 +21,7 @@ const paths = {
   chevronDown: <path d="m6 9 6 6 6-6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
   search: <><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></>,
+  filter: <path d="M4 5h16l-6 6.5V18l-4 2v-8.5z" />,
   sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   stash: <><path d="M4 8h16v12H4zM3 4h18v4H3zM9 12h6" /></>,
   check: <path d="m5 12 4 4L19 6" />,

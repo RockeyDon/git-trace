@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent } from 'react';
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { useElementSize } from '../../shared/element-size';
 import { ResizeHandle } from '../../shared/resize-handle';
 import { setTerminalDrag } from '../../shared/terminal-drag';
@@ -12,6 +12,8 @@ import { historyPageSize } from './history';
 import type { CommitEntry, History, HistoryCursor, HistorySnapshot, HistoryStore, RepositoryRef } from './history';
 import { RefBadge, RefOverflow } from './ref-overflow';
 import { focusHistoryPart } from './navigation';
+import { findTextLines } from './find';
+import type { HistorySearchMarks } from './history-search';
 
 const graphRowHeight = 30;
 const graphPadding = 12;
@@ -44,7 +46,9 @@ function GraphCell({ row, width }: { row: GraphRow; width: number }) {
   </svg>;
 }
 
-export function CommitTable({ repo, store, state, open }: { repo: History; store: HistoryStore; state: HistorySnapshot; open: boolean }) {
+export function CommitTable({ repo, store, state, open, searchMarks }: {
+  repo: History; store: HistoryStore; state: HistorySnapshot; open: boolean; searchMarks?: HistorySearchMarks | null;
+}) {
   const ops = useRepositoryOperations();
   const { pages, rowCount, selectedIndex, nextPage, oid: selected } = state;
   const refs = useMemo(() => {
@@ -56,6 +60,7 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
     }
     return byOid;
   }, [repo.refs]);
+  const searchOids = useMemo(() => new Set(searchMarks?.oids), [searchMarks]);
   const [viewport, viewSize] = useElementSize();
   const [scrollTop, setScrollTop] = useState(0);
   const [focusedRow, setFocusedRow] = useState<{ index: number; commit: CommitEntry; graph: GraphRow; cursor: HistoryCursor } | null>(null);
@@ -187,10 +192,12 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
             ? <button type="button" title={nextPage.message} onClick={() => void store.ensureRange(first, last)}>读取失败，重试</button> : '读取中…'}</span>
         </div></Fragment>;
         const isActive = commit.oid === selected;
+        const isSearchMatch = searchOids.has(commit.oid);
         const commitRefs = refs.get(commit.oid);
         const target: Target = { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents };
         return <Fragment key={commit.oid}>{spacer}<div id={`commit-row-${index}`} data-commit-index={index}
-          className={`grid-row commit-row${isActive ? ' selected' : ''}`} role="row" aria-selected={isActive} aria-rowindex={index + 2}
+          data-search-match={isSearchMatch || undefined}
+          className={`grid-row commit-row${isActive ? ' selected' : ''}${isSearchMatch ? ' search-match' : ''}`} role="row" aria-selected={isActive} aria-rowindex={index + 2}
           onClick={() => { store.selectCommit(commit.oid); viewport.current?.focus({ preventScroll: true }); }}
           onDoubleClick={() => ops.open('checkout', target)} onContextMenu={event => ops.showMenu(event, target)}
           draggable onDragStart={event => setTerminalDrag(event.dataTransfer, { kind: 'text', text: commit.oid })}>
@@ -202,10 +209,10 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
                 : <span key={`${ref.kind}:${ref.name}`} className={`ref-badge ref-${ref.kind}`}>{shortRef(ref)}</span>)}
               {open && commitRefs && commitRefs.length > 2 && <RefOverflow refs={commitRefs} hiddenCount={commitRefs.length - 2} />}
             </span>}
-            <span className="truncate">{commit.subject || '（无提交说明）'}</span>
+            <span className="truncate">{markedText(commit.subject || '（无提交说明）', isSearchMatch ? searchMarks?.query : undefined)}</span>
           </span>
-          <span role="gridcell" className="mono oid-cell" title={commit.oid}>{shortOid(commit.oid)}</span>
-          <span role="gridcell" className="truncate" title={commit.author}>{commit.author}</span>
+          <span role="gridcell" className="mono oid-cell" title={commit.oid}>{markedText(shortOid(commit.oid), isSearchMatch ? searchMarks?.query : undefined)}</span>
+          <span role="gridcell" className="truncate" title={commit.author}>{markedText(commit.author, isSearchMatch ? searchMarks?.query : undefined)}</span>
           <time role="gridcell" className="date-cell truncate" dateTime={commit.date} title={commit.date}>{compactDate(commit.date)}</time>
         </div></Fragment>;
       })}
@@ -223,6 +230,21 @@ export function CommitTable({ repo, store, state, open }: { repo: History; store
       </div>}
     </div>
   </div>;
+}
+
+function markedText(text: string, query: string | undefined): ReactNode {
+  if (!query) return text;
+  const matches = findTextLines([text], query);
+  if (!matches.length) return text;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (const match of matches) {
+    if (match.column > start) parts.push(text.slice(start, match.column));
+    parts.push(<mark key={match.column}>{text.slice(match.column, match.column + match.length)}</mark>);
+    start = match.column + match.length;
+  }
+  if (start < text.length) parts.push(text.slice(start));
+  return parts;
 }
 
 function compactDate(date: string) {

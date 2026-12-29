@@ -5,10 +5,10 @@ import './context-menu.css';
 import { focusAdjacentAfter, isPlainActivation } from './keyboard-focus';
 
 export type ContextMenuEntry<T extends string> = { action: T; label: string; disabled?: boolean; danger?: boolean; shortcut?: string; shortcutAria?: string };
-type Props<T extends string> = { x: number; y: number; label: string; trigger?: HTMLElement | null; items: readonly ContextMenuEntry<T>[];
+type Props<T extends string> = { x: number; y: number; label: string; trigger?: HTMLElement | null; includeTriggerBoundary?: boolean; items: readonly ContextMenuEntry<T>[];
   onChoose: (action: T) => void; onClose: (restoreFocus?: boolean) => void };
 
-export function ContextMenu<T extends string>({x, y, label, trigger, items, onChoose, onClose}: Props<T>) {
+export function ContextMenu<T extends string>({x, y, label, trigger, includeTriggerBoundary = false, items, onChoose, onClose}: Props<T>) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -22,7 +22,7 @@ export function ContextMenu<T extends string>({x, y, label, trigger, items, onCh
     (element.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? element).focus({ preventScroll: true });
     window.addEventListener('resize', place);
     const releasePanel = registerFloatingPanel(element, trigger ?? null);
-    const releaseOutside = listenOutsideInteraction(() => [element], () => close.current());
+    const releaseOutside = listenOutsideInteraction(() => includeTriggerBoundary && trigger ? [element, trigger] : [element], () => close.current());
     const dismiss = () => close.current();
     const hidden = () => { if (document.visibilityState === "hidden") dismiss(); };
     const scroll = (event: Event) => {
@@ -40,7 +40,7 @@ export function ContextMenu<T extends string>({x, y, label, trigger, items, onCh
       document.removeEventListener("visibilitychange", hidden);
       document.removeEventListener("scroll", scroll, true);
     };
-  }, [trigger, x, y]);
+  }, [trigger, x, y, includeTriggerBoundary]);
   return createPortal(<div ref={panel} role="menu" aria-label={label} tabIndex={-1} data-keyboard-overlay="true" className="context-menu" onKeyDown={event => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); onClose(true); return; }
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {

@@ -4,6 +4,8 @@ import { SearchBar } from '../../shared/search-bar';
 import type { CommitEntry, HistoryCursor, HistoryStore } from './history';
 
 type SearchPage = { matches: CommitEntry[]; nextPosition: number | null; scanned: number };
+type SearchResult = { matches: CommitEntry[]; nextPosition: number | null; scanned: number };
+export type HistorySearchMarks = { query: string; oids: readonly string[] };
 
 export function validateSearchPage(value: unknown, position: number): SearchPage {
   if (!value || typeof value !== 'object') throw new Error('历史搜索返回格式无效');
@@ -16,68 +18,98 @@ export function validateSearchPage(value: unknown, position: number): SearchPage
   return data;
 }
 
-export function HistorySearch({ snapshot, store, onClose }: { snapshot: HistoryCursor; store: HistoryStore; onClose: () => void }) {
+export function HistorySearch({ snapshot, store, onClose, onMarksChange }: {
+  snapshot: HistoryCursor; store: HistoryStore; onClose: () => void;
+  onMarksChange: (marks: HistorySearchMarks | null) => void;
+}) {
   const [query, setQuery] = useState('');
-  const [pages, setPages] = useState<{ position: number; data: SearchPage }[]>([]);
-  const [page, setPage] = useState(0);
+  const [result, setResult] = useState<SearchResult | null>(null);
   const [active, setActive] = useState(-1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const generation = useRef(0);
-  const current = pages[page];
-  async function load(position: number, fresh = false) {
+
+  async function load(position: number, fresh = false): Promise<SearchPage | null> {
     const token = ++generation.current;
     setBusy(true); setError('');
     try {
-      const result = await invoke<unknown>('search_history', { snapshot, query: query.trim(), position });
-      if (token !== generation.current) return;
-      const data = validateSearchPage(result, position);
-      const retained = fresh ? [] : pages.slice(Math.max(0, page - 1), page + 1);
-      setPages([...retained, { position, data }]); setPage(retained.length); setActive(-1);
-    } catch (failure) { if (token === generation.current) setError(String(failure)); }
-    finally { if (token === generation.current) setBusy(false); }
+      const value = await invoke<unknown>('search_history', { snapshot, query: query.trim(), position });
+      if (token !== generation.current) return null;
+      const data = validateSearchPage(value, position);
+      setResult(previous => {
+        if (fresh || !previous) return { matches: data.matches, scanned: data.scanned, nextPosition: data.nextPosition };
+        const seen = new Set(previous.matches.map(match => match.oid));
+        return {
+          matches: [...previous.matches, ...data.matches.filter(match => !seen.has(match.oid))],
+          scanned: previous.scanned + data.scanned,
+          nextPosition: data.nextPosition,
+        };
+      });
+      if (fresh) setActive(-1);
+      return data;
+    } catch (failure) {
+      if (token === generation.current) setError(String(failure));
+      return null;
+    } finally {
+      if (token === generation.current) setBusy(false);
+    }
   }
+
   useEffect(() => {
-    generation.current++; setPages([]); setPage(0); setActive(-1);
-    if (!query.trim()) { setBusy(false); return; }
+    generation.current++;
+    setResult(null); setActive(-1); setError(''); setBusy(false);
+    if (!query.trim()) return;
     const timer = setTimeout(() => void load(0, true), 200);
     return () => { clearTimeout(timer); generation.current++; };
   }, [query, snapshot]);
-  async function choose(index: number) {
-    const match = current?.data.matches[index];
-    if (!match) return;
+
+  useEffect(() => {
+    const needle = query.trim();
+    onMarksChange(needle ? { query: needle, oids: result?.matches.map(match => match.oid) ?? [] } : null);
+  }, [query, result, onMarksChange]);
+  useEffect(() => () => onMarksChange(null), [onMarksChange]);
+
+  async function locate(match: CommitEntry, index: number) {
     setActive(index);
     const token = generation.current;
-    try { if (!await store.locateCommit(match.oid) && token === generation.current) setError('在当前历史范围中找不到该提交'); }
-    catch (failure) { if (token === generation.current) setError(String(failure)); }
+    try {
+      if (!await store.locateCommit(match.oid) && token === generation.current) setError('在当前历史范围中找不到该提交');
+    } catch (failure) {
+      if (token === generation.current) setError(String(failure));
+    }
   }
+
+  async function step(backward: boolean) {
+    if (busy || !result) return;
+    const length = result.matches.length;
+    if (!length) {
+      if (backward || result.nextPosition === null) return;
+      const data = await load(result.nextPosition);
+      if (data?.matches.length) await locate(data.matches[0], 0);
+      return;
+    }
+    if (!backward && active >= 0 && active + 1 >= length && result.nextPosition !== null) {
+      const data = await load(result.nextPosition);
+      if (data?.matches.length) await locate(data.matches[0], length);
+      return;
+    }
+    const index = active < 0 ? backward ? length - 1 : 0 : (active + (backward ? length - 1 : 1)) % length;
+    await locate(result.matches[index], index);
+  }
+
   return <section className="history-search" aria-label="查找提交" onKeyDown={event => {
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.nativeEvent.isComposing
-      && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.target instanceof HTMLInputElement && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
-      const length = current?.data.matches.length ?? 0;
-      if (length) {
-        const index = (active + (event.key === 'ArrowDown' ? 1 : length - 1) + length) % length;
-        setActive(index); event.currentTarget.querySelector<HTMLElement>(`[data-search-result="${index}"]`)?.focus();
-      }
+      void step(event.key === 'ArrowUp');
     }
   }}>
-    <SearchBar label="查找提交" query={query} onQuery={setQuery} onClose={onClose} busy={busy}
-      count={current ? `本页 ${current.data.matches.length} 条 · 本批扫描 ${current.data.scanned} 条` : ''}
-      onNext={backward => {
-        const length = current?.data.matches.length ?? 0;
-        if (length) void choose((active + (backward ? length - 1 : 1) + length) % length);
-      }} />
-    <p>在当前分支筛选范围内按提交 ID、作者和说明搜索。</p>
+    <SearchBar label="查找提交" query={query} onQuery={setQuery} onClose={onClose} busy={busy} showClose={false}
+      count={result ? result.matches.length ? `${result.matches.length} 条匹配 · 已扫描 ${result.scanned} 条` : `未找到匹配 · 已扫描 ${result.scanned} 条` : ''}
+      onNext={backward => void step(backward)} />
     {error && <p role="alert">{error}</p>}
-    <ul>{current?.data.matches.map((match, index) => <li key={match.oid}>
-      <button type="button" data-search-result={index} aria-current={active === index || undefined} onClick={() => void choose(index)}>
-        {match.subject} · {match.author} · {match.oid.slice(0, 8)}
-      </button>
-    </li>)}</ul>
-    {page > 0 && <button type="button" disabled={busy} onClick={() => { setPage(value => value - 1); setActive(-1); }}>上一页结果</button>}
-    {page < pages.length - 1 && <button type="button" disabled={busy} onClick={() => { setPage(value => value + 1); setActive(-1); }}>下一页结果</button>}
-    {current?.data.nextPosition !== null && current && page === pages.length - 1
-      && <button type="button" disabled={busy} onClick={() => void load(current.data.nextPosition!)}>继续查找</button>}
+    {result?.nextPosition !== null && result && <div className="history-search-continue">
+      <button type="button" className="operation-button" disabled={busy} onClick={() => void load(result.nextPosition!)}>继续查找</button>
+    </div>}
   </section>;
 }

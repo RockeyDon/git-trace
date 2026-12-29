@@ -16,7 +16,8 @@ export default defineConfig({
     { name: 'chrome', use: { browserName: 'chromium', channel: 'chrome' } },
     {
       name: 'webkit',
-      testMatch: ['**/mouse-keyboard.e2e.ts', '**/unified-workflows.e2e.ts', '**/menu-activation.e2e.ts', '**/status-neighbor.e2e.ts'],
+      testMatch: ['**/mouse-keyboard.e2e.ts', '**/unified-workflows.e2e.ts', '**/menu-activation.e2e.ts', '**/status-neighbor.e2e.ts',
+        '**/history-toolbar.e2e.ts', '**/trigger-toggles.e2e.ts'],
       use: { browserName: 'webkit' },
     },
   ],

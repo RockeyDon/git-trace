@@ -72,7 +72,11 @@ export function ThemeControl({ above = false }: { above?: boolean }) {
     <IconButton icon={state.resolved === 'light' ? 'moon' : 'sun'} label={`切换到${target}主题`} disabled={state.busy}
       tooltip={`当前${label}，短按切换到${target}，长按选择主题`} aria-haspopup="menu" aria-expanded={open}
       aria-controls={open ? id : undefined}
-      onPointerDown={event => { if (event.button === 0 && !open) { keyboard.current = false; begin(); } }}
+      onPointerDown={event => {
+        if (event.button !== 0) return;
+        if (!open) { keyboard.current = false; begin(); }
+        else held.current = false;
+      }}
        onPointerUp={clear} onPointerLeave={cancel} onPointerCancel={() => { cancelled.current = true; clear(); }}
        onKeyDown={event => {
          if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
@@ -82,7 +86,12 @@ export function ThemeControl({ above = false }: { above?: boolean }) {
         event.preventDefault();
         if (!event.repeat && !open) { keyboard.current = true; begin(); }
       }}
-      onClick={() => { clear(); if (!held.current && !cancelled.current && !open) void themeStore.toggle(); }} />
+      onClick={() => {
+        clear();
+        if (held.current) { held.current = false; return; }
+        if (open) { setOpen(false); return; }
+        if (!cancelled.current) void themeStore.toggle();
+      }} />
      {open && <div ref={menu} id={id} className="theme-menu" role="menu" aria-label="主题模式" data-keyboard-overlay="true">
       {options.map(option => <div key={option.mode} tabIndex={0} role="menuitemradio" aria-checked={state.mode === option.mode}
         aria-disabled={state.busy} onClick={() => { if (!state.busy) choose(option.mode); }} onKeyDown={event => {

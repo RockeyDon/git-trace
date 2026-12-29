@@ -22,6 +22,12 @@
   --selected-text: #143676;
   --selected-line: #d9e6fc;
   --selection-accent: #4977cc;
+  --search-match-bg: #fff7d6;
+  --search-match-hover: #fff2bd;
+  --search-match-fg: #513b00;
+  --search-match-mark: #ffe289;
+  --search-match-accent: #c58a18;
+  --search-match-line: #f0d792;
   --color-on-accent: #fff;
   --head-bg: #3265bd;
   --head-dot: #318768;
@@ -122,6 +128,12 @@
   --selected-text: #dceaff;
   --selected-line: #3a5374;
   --selection-accent: #8eb5ed;
+  --search-match-bg: #38351f;
+  --search-match-hover: #454021;
+  --search-match-fg: #f3e4ab;
+  --search-match-mark: #6a591f;
+  --search-match-accent: #e4be61;
+  --search-match-line: #5c5227;
   --color-on-accent: #142033;
   --head-bg: #8eb5ed;
   --head-dot: #90c8ac;

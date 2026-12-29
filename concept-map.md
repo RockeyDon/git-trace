@@ -2,8 +2,8 @@
 
 ### 提交历史工作台
 - **入口**: `frontend/src/features/history/index.ts` 的 `HistoryWorkspace`；详见 `frontend/concept-map.md`
-- **描述**: 在独立项目窗口呈现分页提交图、可展开引用与可调整的详情和差异面板。
-- **更新**: 2026-12-23
+- **描述**: 在独立项目窗口呈现分页提交图、可展开引用与可调整的详情和差异面板，历史工具栏按任务排列推拉获取与低频筛选。
+- **更新**: 2026-12-29
 
 ### 只读仓库历史
 - **入口**: `desktop/src/history.rs`；`desktop/src/main.rs` 注册桌面接口
@@ -82,7 +82,7 @@
 
 ### 键盘快捷键与焦点
 - **入口**: `frontend/src/shared/shortcuts.tsx`、`shortcut-keys.ts` 与 `frontend/src/app/app.tsx`
-- **描述**: 按浮层、控件、区域和应用分发动作，Cmd 数字开关面板，刷新恢复逻辑对象及文字选区。
+- **描述**: 按浮层、控件、区域和应用分发动作，Cmd 数字开关面板，刷新恢复逻辑对象及文字选区；快捷键帮助按上下文展示。
 - **更新**: 2026-12-29
 
 ### 鼠标与键盘接续
@@ -92,7 +92,12 @@
 
 ### 有界历史查找
 - **入口**: `desktop/src/history/search.rs` 与 `frontend/src/features/history/history-search.tsx`
-- **描述**: 固定快照，先校验含前瞻摘要，单次扫描300条、返回30条并续查定位原图，输出有界、十秒超时回收进程。
+- **描述**: 固定快照，先校验含前瞻摘要，单次扫描300条、返回30条并续查，输出有界、十秒超时回收进程，命中高亮提交列表。
+- **更新**: 2026-12-29
+
+### 历史工具栏
+- **入口**: `frontend/src/features/history/history-workspace.tsx` 与 `history-filter.tsx`
+- **描述**: 当前分支推送、拉取、获取依次排列；分支范围与远程分支收进筛选菜单；查找与筛选按钮再次点击即收起。
 - **更新**: 2026-12-29
 
 ### 键盘交互规范
@@ -103,4 +108,14 @@
 ### 菜单统一激活
 - **入口**: `frontend/src/shared/context-menu.tsx`，回归为 `tests/e2e/menu-activation.e2e.ts`
 - **描述**: 鼠标和普通Enter/Space单次执行，拦截修饰、重复与输入法激活，Tab关闭并沿触发器相邻遍历。
+- **更新**: 2026-12-29
+
+### 展开态触发按钮
+- **入口**: `frontend/src/shared/context-menu.tsx` 与 `tests/e2e/trigger-toggles.e2e.ts`
+- **描述**: 历史筛选、文件状态查找、主题菜单展开后再次点击自身收起，触发按钮仍属浮层边界。
+- **更新**: 2026-12-29
+
+### 快捷键帮助
+- **入口**: `frontend/src/shared/shortcuts.tsx` 的 `ShortcutHelp` 与 `tests/e2e/unified-workflows.e2e.ts`
+- **描述**: 按当前上下文列出可用快捷键；无单独关闭按钮，Escape 或普通点外关闭，拖选文字不误关。
 - **更新**: 2026-12-29

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { IconButton } from './icon-button';
 import { chordLabel, isEditing, matchesChord, orderShortcutCandidates, shortcutDefinitions, shortcutScope, shortcutWindow } from './shortcut-keys';
 import type { ShortcutCandidate, ShortcutDefinition, ShortcutId } from './shortcut-keys';
+import { listenOutsideInteraction } from './outside-interaction';
 import './shortcuts.css';
 
 export { shortcutAria, shortcutLabel } from './shortcut-keys';
@@ -179,11 +180,17 @@ export function ShortcutHelpButton() {
 
 function ShortcutHelp({ context, onClose }: { context: HelpContext; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   const title = useId();
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
-    return () => element.close();
+    const releaseOutside = listenOutsideInteraction(
+      () => Array.from(element.children).filter((child): child is HTMLElement => child instanceof HTMLElement),
+      () => close.current(),
+    );
+    return () => { releaseOutside(); element.close(); };
   }, []);
   const entries = (Object.entries(shortcutDefinitions) as [ShortcutId, ShortcutDefinition][]).filter(([id]) => {
     if (shortcutWindow(id) !== 'both' && shortcutWindow(id) !== context.window) return false;
@@ -201,7 +208,7 @@ function ShortcutHelp({ context, onClose }: { context: HelpContext; onClose: () 
     return null;
   };
   return createPortal(<dialog ref={dialog} className="shortcut-help" aria-labelledby={title} onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header><h2 id={title}>键盘快捷键</h2><button type="button" className="operation-button" onClick={onClose}>关闭</button></header>
+    <header><h2 id={title}>键盘快捷键</h2></header>
     <div className="shortcut-help-content"><p className="shortcut-help-context">{context.window === 'library' ? '项目库窗口' : '项目工作台'}
       {context.scope && ` · ${scopeNames[context.scope] ?? context.scope}`}{context.overlay && ` · ${context.overlay}`}</p>
       <p className="shortcut-help-object">当前对象 · {context.object}</p>

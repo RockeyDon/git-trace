@@ -9,7 +9,7 @@
   box-shadow: 0 8px 28px var(--popup-shadow);
 }
 .shortcut-help::backdrop { background: var(--dialog-backdrop); }
-.shortcut-help > header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.shortcut-help > header { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .shortcut-help h2 { margin: 0; font-size: var(--font-size-heading); }
 .shortcut-help-content { padding: 0 18px 16px; overflow: auto; }
 .shortcut-help h3 { margin: 18px 0 8px; color: var(--soft-text); font-size: var(--font-size-label); }

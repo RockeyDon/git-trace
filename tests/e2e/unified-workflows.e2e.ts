@@ -79,36 +79,42 @@ test('历史查找分段扫描未加载提交并拒绝过期查询结果', async
   await search.fill('深页目标');
   await expect.poll(async () => (await calls(page, 'search_history')).length).toBeGreaterThan(0);
   await page.getByRole('button', { name: '继续查找', exact: true }).click();
-  const match = page.getByRole('button', { name: /深页目标提交 · RockeyDon/ });
-  await expect(match).toBeVisible();
-  await match.click();
-  await expect(page.getByRole('grid', { name: '提交历史' }).locator('[aria-selected="true"]')).toContainText('深页目标提交');
+  await expect.poll(async () => (await calls(page, 'search_history')).length).toBe(2);
+  await page.getByRole('button', { name: '下一个查找提交结果', exact: true }).click();
+  const grid = page.getByRole('grid', { name: '提交历史' });
+  await expect(grid.locator('[aria-selected="true"]')).toContainText('深页目标提交');
+  await expect(grid.locator('[data-search-match="true"]')).toContainText('深页目标提交');
   await expect.poll(async () => (await calls(page, 'locate_history')).length).toBeGreaterThan(0);
   await page.keyboard.press('Meta+f');
   await search.fill('旧查询');
   await expect.poll(async () => (await calls(page, 'search_history')).some(call => call.args.query === '旧查询')).toBe(true);
   await search.fill('提交前显示当前身份');
-  await expect(page.getByRole('button', { name: /提交前显示当前身份 · RockeyDon/ })).toBeVisible();
   await expect.poll(async () => (await calls(page, 'search_history')).filter(call => call.args.query === '提交前显示当前身份').length).toBeGreaterThan(0);
+  const count = page.locator('.history-search .content-search-count');
+  await expect(count).toHaveText('1 条匹配 · 已扫描 300 条');
   await page.waitForTimeout(800);
-  await expect(page.getByRole('button', { name: /提交前显示当前身份 · RockeyDon/ })).toBeVisible();
+  await expect(count).toHaveText('1 条匹配 · 已扫描 300 条');
   expect((await calls(page, 'search_history')).every(call => Number(call.args.position) >= 0 && call.args.snapshot !== undefined)).toBe(true);
 });
 
-test('历史查找单段结果有界并可继续和返回上一段结果', async ({ page }) => {
+test('历史查找仅高亮提交列表并按批继续扫描', async ({ page }) => {
   await workspace(page, '&scenario=history-search');
   await page.keyboard.press('Meta+Shift+3');
   await page.keyboard.press('Meta+f');
   const search = page.getByRole('searchbox', { name: '查找提交', exact: true });
   await search.fill('历史分页测试');
-  const results = page.locator('[data-search-result]');
-  await expect(results).toHaveCount(30);
-  const first = await results.first().textContent();
+  const count = page.locator('.history-search .content-search-count');
+  await expect(count).toHaveText('30 条匹配 · 已扫描 44 条');
+  await expect(page.getByText('在当前分支筛选范围内按提交 ID、作者和说明搜索。', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.history-search ul, .history-search [data-search-result]')).toHaveCount(0);
+  const highlighted = page.locator('.commit-row.search-match');
+  await expect(highlighted.first()).toBeVisible();
+  await expect(highlighted.first().locator('mark').first()).toContainText('历史分页测试');
+  await page.getByRole('button', { name: '下一个查找提交结果', exact: true }).click();
+  await expect(page.getByRole('grid', { name: '提交历史' }).locator('[aria-selected="true"]')).toContainText('历史分页测试 1');
   await page.getByRole('button', { name: '继续查找', exact: true }).click();
-  await expect(results).toHaveCount(30);
-  await expect(results.first()).not.toHaveText(first!);
-  await page.getByRole('button', { name: '上一页结果', exact: true }).click();
-  await expect(results.first()).toHaveText(first!);
+  await expect(count).toHaveText('60 条匹配 · 已扫描 74 条');
+  await expect(page.locator('.history-search ul, .history-search [data-search-result]')).toHaveCount(0);
   expect((await calls(page, 'search_history')).length).toBe(2);
 });
 
@@ -284,6 +290,29 @@ test('主题菜单 Tab 离开即关闭，应用快捷键继续有效', async ({ 
   await expect(page.getByRole('menu', { name: '主题模式', exact: true })).toHaveCount(0);
   await page.keyboard.press('Meta+2');
   await expect(page.locator('#dock-file-status')).toHaveAttribute('data-closed', 'false');
+});
+
+test('快捷键帮助无关闭按钮，拖选文字到域外保留弹窗，普通点外关闭', async ({ page }) => {
+  await workspace(page);
+  await page.keyboard.press('Meta+/');
+  const help = page.getByRole('dialog', { name: '键盘快捷键', exact: true });
+  await expect(help).toBeVisible();
+  await expect(help.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
+  const text = help.locator('.shortcut-help-object');
+  const bounds = await text.boundingBox();
+  if (!bounds) throw new Error('快捷键帮助文字不可见');
+  await page.mouse.move(bounds.x + Math.min(120, bounds.width - 10), bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(10, bounds.y + bounds.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(help).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? '')).not.toBe('');
+  await page.mouse.click(10, 10);
+  await expect(help).toHaveCount(0);
+  await page.keyboard.press('Meta+/');
+  await expect(help).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
 });
 
 test('身份菜单帮助叠层 Escape 仅退出最上层并返回原菜单', async ({ page }) => {

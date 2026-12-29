@@ -9,10 +9,11 @@ export type SearchBarProps = {
   count?: string;
   onNext?: (backward: boolean) => void;
   busy?: boolean;
+  showClose?: boolean;
   children?: ReactNode;
 };
 
-export function SearchBar({ label, query, onQuery, onClose, count, onNext, busy = false, children }: SearchBarProps) {
+export function SearchBar({ label, query, onQuery, onClose, count, onNext, busy = false, showClose = true, children }: SearchBarProps) {
   const input = useRef<HTMLInputElement>(null);
   const description = useId();
   useLayoutEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.select(); }, []);
@@ -36,7 +37,7 @@ export function SearchBar({ label, query, onQuery, onClose, count, onNext, busy 
         <button type="button" className="operation-button" aria-label={`上一个${label}结果`} disabled={busy || !query} onClick={() => onNext(true)}>↑</button>
         <button type="button" className="operation-button" aria-label={`下一个${label}结果`} disabled={busy || !query} onClick={() => onNext(false)}>↓</button>
       </>}
-      <button type="button" className="operation-button" aria-label={`关闭${label}`} onClick={onClose}>关闭</button>
+      {showClose && <button type="button" className="operation-button" aria-label={`关闭${label}`} onClick={onClose}>关闭</button>}
     </div>
     {children}
   </section>;

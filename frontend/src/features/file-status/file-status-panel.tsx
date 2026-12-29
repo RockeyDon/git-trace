@@ -18,7 +18,6 @@ import type { Entry } from './file-status-store';
 import { useIdentity } from '../../identity/provider';
 import { IdentityControl } from '../../identity/identity-control';
 import { SearchBar } from '../../shared/search-bar';
-import { ContextMenu } from '../../shared/context-menu';
 import './file-status.css';
 
 const statusIcons: Record<string, IconName> = { A: 'stage', D: 'unstage', M: 'edit', T: 'edit', R: 'rename', C: 'copy' };
@@ -38,8 +37,6 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   const [repositoryPath, setRepositoryPath] = useState<string>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [layoutMenu, setLayoutMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
-  const layoutTrigger = useRef<HTMLElement | null>(null);
   const diffOrigin = useRef<Entry | null>(null);
   const diffRequested = useRef(false);
   const commitCancel = useRef<HTMLButtonElement>(null);
@@ -75,11 +72,14 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     focusRow({ index, part: 'file' }, false);
     void store.select(orderedEntries[index]);
   }, [query, searchOpen]);
-  useShortcut('content.find', event => {
-    if (event.target instanceof Element && event.target.closest('.worktree-diff, .commit-composer')) return false;
+  function openSearch() {
     restoreFocus.current = false;
     pendingFocus.current = null;
     setSearchOpen(true);
+  }
+  useShortcut('content.find', event => {
+    if (event.target instanceof Element && event.target.closest('.worktree-diff, .commit-composer')) return false;
+    openSearch();
     return true;
   }, { scope: 'status', enabled: open, priority: 20, target: () => panel.current });
   useLayoutEffect(() => {
@@ -331,24 +331,13 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     }
   }
 
-  return <section ref={panel} className="worktree-panel" aria-labelledby={heading} data-keyboard-scope="status" onKeyDown={event => {
-    if (event.key === 'Escape' && event.target instanceof Element && event.target.getAttribute('role') === 'separator') {
-      event.preventDefault(); layoutTrigger.current?.focus();
-    }
-  }}>
+  return <section ref={panel} className="worktree-panel" aria-labelledby={heading} data-keyboard-scope="status">
     <PanelHeader id={heading} label="文件状态" icon="file" count={snapshot?.entries.length}
       countLabel={snapshot ? `共 ${snapshot.entries.length} 项变更，已暂存 ${staged} 项，未暂存 ${unstaged} 项` : undefined} primary>
       {loading && !snapshot && <span className="worktree-progress" role="status"><span className="spinner" aria-hidden="true" />读取中…</span>}
       {operation !== null && <span className="worktree-progress" role="status" aria-label="正在更新暂存区">更新中…</span>}
-      <IconButton icon="search" label="查找变更文件" shortcut="content.find" onClick={() => {
-        restoreFocus.current = false; setSearchOpen(true);
-      }} />
-      <IconButton icon="sidebar" label="文件状态布局" aria-haspopup="menu" aria-expanded={Boolean(layoutMenu)} onClick={event => {
-        const trigger = event.currentTarget;
-        layoutTrigger.current = trigger;
-        const rect = trigger.getBoundingClientRect();
-        setLayoutMenu({ x: rect.left, y: rect.bottom, trigger });
-      }} />
+      <IconButton icon="search" label="查找变更文件" shortcut="content.find" aria-expanded={searchOpen}
+        onClick={() => searchOpen ? closeSearch() : openSearch()} />
     </PanelHeader>
     {searchOpen && <SearchBar label="查找变更文件" query={query} onQuery={setQuery} onClose={closeSearch} onNext={searchNext}
       count={query.trim() ? `${Math.max(0, matches.findIndex(index => orderedEntries[index].id === selected?.id) + 1)} / ${matches.length}` : '按文件路径查找'} />}
@@ -518,12 +507,5 @@ export function FileStatusPanel({ open }: { open: boolean }) {
         </div>}
       </div>
     </section>
-    {layoutMenu && <ContextMenu {...layoutMenu} label="文件状态布局" items={[
-      { action: 'files', label: '调整文件列表与差异宽度' }, { action: 'composer', label: '调整文件状态与提交编辑器高度' },
-    ]} onClose={restore => { setLayoutMenu(null); if (restore) layoutMenu.trigger.focus(); }} onChoose={action => {
-      setLayoutMenu(null);
-      requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>(`[role="separator"][aria-label="${action === 'files'
-        ? '调整文件列表与差异宽度' : '调整文件状态与提交编辑器高度'}"]`)?.focus());
-    }} />}
   </section>;
 }

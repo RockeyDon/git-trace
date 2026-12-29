@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from '../../shared/project-scope';
 import { listenOutsideInteraction } from '../../shared/outside-interaction';
 import { submitFormWithKeyboard } from '../../shared/form-keyboard';
 import type { Library } from './library';
@@ -13,6 +13,9 @@ export function ProjectDialog({ parentId, sourceId, onClose, onCommit, onDuplica
   onCommit: (library: Library, entryId?: string) => void; onDuplicate: (id: string, message: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const form = useRef<HTMLFormElement>(null);
   const pathInput = useRef<HTMLInputElement>(null);
   const browseButton = useRef<HTMLButtonElement>(null);
@@ -40,26 +43,29 @@ export function ProjectDialog({ parentId, sourceId, onClose, onCommit, onDuplica
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
+    if (!active) { modal.close(); return; }
     restoreFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    alive.current = true;
     modal.showModal(); pathInput.current?.focus();
     return () => {
-      alive.current = false; generation.current++; modal.close();
-      if (restoreFocus.current?.isConnected) restoreFocus.current.focus({ preventScroll: true });
+      modal.close();
+      if (activeRef.current && restoreFocus.current?.isConnected && !restoreFocus.current.closest('[hidden], [inert]')) {
+        restoreFocus.current.focus({ preventScroll: true });
+      }
     };
-  }, []);
+  }, [active]);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; }; }, []);
 
   useEffect(() => {
-    if (busy) return;
+    if (!active || busy) return;
     return listenOutsideInteraction(() => form.current ? [form.current] : [], onClose);
-  }, [busy, onClose]);
+  }, [active, busy, onClose]);
 
   useLayoutEffect(() => {
-    if (!busy && restoreBrowseFocus.current) {
+    if (active && !busy && restoreBrowseFocus.current) {
       restoreBrowseFocus.current = false;
       browseButton.current?.focus({ preventScroll: true });
     }
-  }, [busy]);
+  }, [active, busy]);
 
   useEffect(() => {
     const request = ++generation.current;
@@ -114,7 +120,7 @@ export function ProjectDialog({ parentId, sourceId, onClose, onCommit, onDuplica
   }
 
   const action = inspection?.existingId ? '定位并更新' : inspection?.isRepository === false ? '初始化并添加' : '添加项目';
-  return createPortal(<dialog ref={dialog} className="operation-dialog library-dialog project-dialog" aria-labelledby={titleId}
+  return <ProjectPortal><dialog ref={dialog} className="operation-dialog library-dialog project-dialog" data-keyboard-tab-switch="true" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form ref={form} className="operation-dialog-content" onKeyDown={submitFormWithKeyboard}
       onSubmit={event => { event.preventDefault(); void submit(); }}>
@@ -146,5 +152,5 @@ export function ProjectDialog({ parentId, sourceId, onClose, onCommit, onDuplica
           {submitting ? '正在添加…' : action}</button>
       </footer>
     </form>
-  </dialog>, document.body);
+  </dialog></ProjectPortal>;
 }

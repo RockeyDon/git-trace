@@ -1,18 +1,21 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { historyApi } from './api';
+import { createHistoryApi } from './api';
 import { createHistoryStore, type HistoryStore } from './history';
+import { useProjectScope } from '../../shared/project-scope';
+import { isProjectEvent } from '../../shared/repository-events';
 
 export function useHistoryWorkspace() {
-  const [store] = useState(() => createHistoryStore(historyApi));
+  const runtimeId = useProjectScope()?.runtimeId;
+  const [store] = useState(() => createHistoryStore(createHistoryApi(runtimeId)));
   useEffect(() => {
-    const refresh = () => void store.loadHistory(undefined, true);
+    const refresh = (event: Event) => { if (isProjectEvent(event, runtimeId)) void store.loadHistory(undefined, true); };
     window.addEventListener('gittrace:repository-changed', refresh);
     void store.loadHistory();
     return () => {
       window.removeEventListener('gittrace:repository-changed', refresh);
       store.dispose();
     };
-  }, [store]);
+  }, [store, runtimeId]);
   return store;
 }
 

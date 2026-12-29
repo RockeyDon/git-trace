@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import type { MouseEvent, ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive, useProjectScope } from '../../shared/project-scope';
 import { ContextMenu } from '../../shared/context-menu';
 import { hasKeyboardOverlay } from '../../shared/shortcut-keys';
 import { startFocusedPolling } from '../file-status/focus-poll';
-import { operationsApi } from './api';
+import { createOperationsApi } from './api';
 import { OperationDialog, type CancellationState, type DialogState } from './dialog';
 import type { FormProps } from './form-controls';
 import { menuItems, type MenuAction } from './menu';
@@ -49,6 +49,11 @@ export function useRepositoryOperations() {
 export const useOperations = useRepositoryOperations;
 
 export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile, children }: Props) {
+  const project = useProjectScope();
+  const operationsApi = useMemo(() => createOperationsApi(project?.runtimeId), [project?.runtimeId]);
+  const projectActive = useProjectActive();
+  const activeRef = useRef(projectActive);
+  activeRef.current = projectActive;
   const [context, setContext] = useState<Context | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -60,6 +65,9 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   const [result, setResult] = useState<OperationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const reportOperation = project?.reportOperation;
+  useEffect(() => { reportOperation?.(busy ? 'running' : error ? 'failed' : 'idle'); }, [reportOperation, busy, error]);
+  useEffect(() => { if (!projectActive) { setMenu(null); stopFocusRestore.current?.(); } }, [projectActive]);
   const callbacks = useRef({onRefresh, onOpenFile});
   callbacks.current = {onRefresh, onOpenFile};
   const counter = useRef(0);
@@ -93,7 +101,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
       setDialog(value => value && !value.context ? {...value, error: message} : value);
       return null;
     }
-  }, [scope]);
+  }, [scope, operationsApi]);
 
   useEffect(() => {
     setContext(null);
@@ -110,11 +118,11 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     let active = true;
     void reloadContext();
     const poll = async () => {
-      if (!active || scope.execution || scope.polling || current.current !== scope) return;
+      if (!active || !activeRef.current || scope.execution || scope.polling || current.current !== scope) return;
       scope.polling = true;
       try {
         const {signature} = await operationsApi.repositoryState();
-        if (!active || scope.execution || current.current !== scope) return;
+        if (!active || !activeRef.current || scope.execution || current.current !== scope) return;
         const changed = scope.signature !== null && scope.signature !== signature;
         scope.signature = signature;
         if (changed) {
@@ -136,7 +144,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
       window.removeEventListener('focus', visible);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [scope, reloadContext, signal]);
+  }, [scope, reloadContext, signal, operationsApi]);
 
   useEffect(() => {
     if (!scope) return;
@@ -153,7 +161,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
 
   const open = useCallback((kind: OperationKind, target?: Target) => {
     if (kind === 'commit') return;
-    if (!scope || scope.execution) return;
+    if (!activeRef.current || !scope || scope.execution) return;
     dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogOrigin.current = dialogTrigger.current?.closest<HTMLElement>('[data-keyboard-scope]') ?? null;
     dialogFocusKey.current = dialogTrigger.current?.dataset.focusKey ?? null;
@@ -168,13 +176,13 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   const menuTrigger = (element: HTMLElement) => element.matches('button, input, textarea, [tabindex]') ? element
     : element.closest<HTMLElement>('[role="grid"], [data-keyboard-scope]') ?? element;
   const showMenuAt = useCallback((trigger: HTMLElement, target: Target) => {
-    if (!scope) return;
+    if (!activeRef.current || !scope) return;
     const anchor = trigger.getBoundingClientRect();
     setMenu({id: ++counter.current, x: anchor.left, y: anchor.bottom, target, trigger: menuTrigger(trigger)});
   }, [scope]);
 
   const showMenu = useCallback((event: MouseEvent, target: Target) => {
-    if (!scope) return;
+    if (!activeRef.current || !scope) return;
     event.preventDefault();
     event.stopPropagation();
     const anchor = event.currentTarget.getBoundingClientRect();
@@ -184,7 +192,7 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
   }, [scope]);
 
   const dismissMenu = (restore = false) => {
-    if (restore) menu?.trigger?.focus({preventScroll: true});
+    if (restore && activeRef.current) menu?.trigger?.focus({preventScroll: true});
     setMenu(null);
   };
 
@@ -207,12 +215,13 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
     const scopeName = origin?.dataset.keyboardScope;
     requestAnimationFrame(() => {
       stopFocusRestore.current?.();
-      const root = origin?.isConnected ? origin : Array.from(document.querySelectorAll<HTMLElement>('[data-keyboard-scope]'))
+      if (!activeRef.current) return;
+      const root = origin?.isConnected ? origin : Array.from((project?.rootRef.current ?? document).querySelectorAll<HTMLElement>('[data-keyboard-scope]'))
         .find(element => element.dataset.keyboardScope === scopeName);
       if (!root || hasKeyboardOverlay()) return;
       let last: HTMLElement | null = null;
       const restore = () => {
-        if (hasKeyboardOverlay() || !root.isConnected || root.closest('[inert], [hidden]')) { stop(); return; }
+        if (!activeRef.current || hasKeyboardOverlay() || !root.isConnected || root.closest('[inert], [hidden]')) { stop(); return; }
         const active = document.activeElement;
         if (last && active !== document.body && active !== last && !root.contains(active)) { stop(); return; }
         const restored = key ? Array.from(root.querySelectorAll<HTMLElement>('[data-focus-key]')).find(element => element.dataset.focusKey === key) : undefined;
@@ -369,9 +378,9 @@ export function RepositoryOperationsProvider({ repository, onRefresh, onOpenFile
       onClose={dismissMenu} onChoose={action => void chooseMenu(action)} />}
     {dialog && <OperationDialog key={dialog.id} dialog={dialog} busy={busy} progress={progress} cancellation={cancellation} submit={submit}
       onCancelExecution={() => void cancelExecution()} onClose={closeDialog} onReload={reloadContext} />}
-    {toast && createPortal(<div className="operation-toast" data-danger={!toast.success || undefined} role={toast.success ? 'status' : 'alert'}>
+    {toast && <ProjectPortal><div className="operation-toast" data-danger={!toast.success || undefined} role={toast.success ? 'status' : 'alert'}>
       <span>{toast.message}</span><button className="operation-button" type="button" aria-label="关闭操作结果" onClick={() => setToast(null)}>关闭</button>
-    </div>, document.body)}
+    </div></ProjectPortal>}
   </OperationsContext.Provider>;
 }
 

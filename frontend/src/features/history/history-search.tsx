@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { useProjectInvoke } from '../../shared/project-scope';
 import { SearchBar } from '../../shared/search-bar';
 import type { CommitEntry, HistoryCursor, HistoryStore } from './history';
 
@@ -22,6 +22,7 @@ export function HistorySearch({ snapshot, store, onClose, onMarksChange }: {
   snapshot: HistoryCursor; store: HistoryStore; onClose: () => void;
   onMarksChange: (marks: HistorySearchMarks | null) => void;
 }) {
+  const invoke = useProjectInvoke();
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<SearchResult | null>(null);
   const [active, setActive] = useState(-1);

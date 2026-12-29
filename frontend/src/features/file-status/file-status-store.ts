@@ -21,12 +21,12 @@ type PanelState = {
   diff: LoadState<FileDiff>;
 };
 
-const statusApi: StatusApi = {
-  loadStatus: () => invoke('load_file_status'),
-  loadDiff: (snapshotId, entryId) => invoke('load_worktree_diff', { snapshotId, entryId }),
-  setStaged: (snapshotId, entryId, staged) => invoke('set_file_staged', { snapshotId, entryId, staged }),
-  setGroupStaged: (snapshotId, group, staged) => invoke('set_file_group_staged', { snapshotId, group, staged }),
-};
+export const createStatusApi = (runtimeId?: string): StatusApi => ({
+  loadStatus: () => invoke('load_file_status', { runtimeId }),
+  loadDiff: (snapshotId, entryId) => invoke('load_worktree_diff', { runtimeId, snapshotId, entryId }),
+  setStaged: (snapshotId, entryId, staged) => invoke('set_file_staged', { runtimeId, snapshotId, entryId, staged }),
+  setGroupStaged: (snapshotId, group, staged) => invoke('set_file_group_staged', { runtimeId, snapshotId, group, staged }),
+});
 export const groups = [{ group: 'staged', label: '已暂存' }, { group: 'unstaged', label: '未暂存' }] as const;
 const idle = { kind: 'idle' } as const;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -47,7 +47,7 @@ function matchSelection(entries: Entry[], selected: Entry | null, previousIndex:
   return orderedEntries[Math.max(0, Math.min(previousIndex, orderedEntries.length - 1))] ?? null;
 }
 
-export function createFileStatusStore(api: StatusApi = statusApi) {
+export function createFileStatusStore(api: StatusApi = createStatusApi()) {
   let state: PanelState = { snapshot: null, selected: null, loading: false, operation: null, loadError: null, actionError: null, diff: idle };
   const listeners = new Set<() => void>();
   let active = false;

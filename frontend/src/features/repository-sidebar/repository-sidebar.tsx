@@ -2,11 +2,11 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { Icon, type IconName } from '../../shared/icons';
 import { IconButton } from '../../shared/icon-button';
 import { useRepositoryOperations, type Target } from '../repository-operations';
-import { requestHistoryLocate } from '../../shared/repository-events';
+import { isProjectEvent, useRepositoryEvents } from '../../shared/repository-events';
 import { setTerminalDrag } from '../../shared/terminal-drag';
 import { useShortcut, shortcutAria } from '../../shared/shortcuts';
-import { invoke } from '@tauri-apps/api/core';
-import { createSidebarStore, type Section, type SidebarState } from './store';
+import { useProjectInvoke, useProjectScope } from '../../shared/project-scope';
+import { createSidebarApi, createSidebarStore, type Section, type SidebarState } from './store';
 import { buildRefTree, currentAncestors, visibleTree, type RefEntry } from './tree';
 import { useVirtualList, virtualIndexes } from './virtual-list';
 import { SearchBar } from '../../shared/search-bar';
@@ -19,9 +19,13 @@ const groups: { kind: Section; label: string; icon: IconName }[] = [
   { kind: 'tags', label: '标签', icon: 'tag' },
   { kind: 'stashes', label: '贮藏', icon: 'stash' },
 ];
-function revealHistory(oid: string) {
-  window.dispatchEvent(new Event('history-reveal'));
-  requestHistoryLocate(oid);
+function useRevealHistory() {
+  const runtimeId = useProjectScope()?.runtimeId;
+  const { requestHistoryLocate } = useRepositoryEvents();
+  return (oid: string) => {
+    window.dispatchEvent(new CustomEvent('history-reveal', { detail: { runtimeId } }));
+    requestHistoryLocate(oid);
+  };
 }
 function opensMenu(event: KeyboardEvent) {
   if (event.altKey || event.metaKey) return false;
@@ -34,6 +38,7 @@ type SearchRequest = { kind: Section; origin: HTMLElement | null; serial: number
 function RefTree({ refs, current, query, label, kind, navigation }: {
   refs: RefEntry[]; current: string | null; query: string; label: string; kind: 'localBranch' | 'remoteBranch'; navigation: NavigationRequest | null;
 }) {
+  const revealHistory = useRevealHistory();
   const operations = useRepositoryOperations();
   const tree = useMemo(() => buildRefTree(refs), [refs]);
   const [expanded, setExpanded] = useState<Set<string>>(() => currentAncestors(current));
@@ -196,6 +201,7 @@ type FlatListProps = ({ kind: 'tags'; entries: RefEntry[] }
 type FlatEntry = { id: string; text: string; drag: string; target: Target };
 
 function FlatVirtualList(props: FlatListProps) {
+  const revealHistory = useRevealHistory();
   const { kind, query, navigation } = props;
   const operations = useRepositoryOperations();
   const normalized = useMemo<FlatEntry[]>(() => props.kind === 'tags'
@@ -328,6 +334,7 @@ function RepositoryGroup({ kind, label, icon, state, store, searchRequest, onAct
   kind: Section; label: string; icon: IconName; state: SidebarState; store: ReturnType<typeof createSidebarStore>;
   searchRequest: SearchRequest | null; onActivate: (kind: Section) => void;
 }) {
+  const revealHistory = useRevealHistory();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const root = useRef<HTMLElement>(null);
@@ -398,6 +405,8 @@ function RepositoryGroup({ kind, label, icon, state, store, searchRequest, onAct
 }
 
 export function RepositorySidebar({ open, projectName }: { open: boolean; projectName?: string }) {
+  const runtimeId = useProjectScope()?.runtimeId;
+  const invoke = useProjectInvoke();
   const operations = useRepositoryOperations();
   const aside = useRef<HTMLElement>(null);
   const activeGroup = useRef<Section>('local');
@@ -417,15 +426,15 @@ export function RepositorySidebar({ open, projectName }: { open: boolean; projec
     void operations.copyText(name, '已复制引用');
     return true;
   }, { scope: 'sidebar', enabled: open, target: () => aside.current });
-  const [store] = useState(() => createSidebarStore());
+  const [store] = useState(() => createSidebarStore(createSidebarApi(runtimeId)));
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => { store.setOpen(open); }, [open, store]);
   useEffect(() => () => store.dispose(), [store]);
   useEffect(() => {
-    const refresh = () => store.refreshExpanded();
+    const refresh = (event: Event) => { if (isProjectEvent(event, runtimeId)) store.refreshExpanded(); };
     window.addEventListener('gittrace:repository-changed', refresh);
     return () => window.removeEventListener('gittrace:repository-changed', refresh);
-  }, [store]);
+  }, [store, runtimeId]);
   return <aside ref={aside} className="repository-sidebar" data-keyboard-scope="sidebar" aria-label="仓库导航">
     <header className="repository-sidebar-header">
       {state.info.data && <h1 title={state.info.data.path}>{projectName ?? state.info.data.name}</h1>}

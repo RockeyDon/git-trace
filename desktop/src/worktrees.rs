@@ -276,7 +276,7 @@ pub fn remove_worktree(
         }
         return Err("Worktree 有未提交或未跟踪内容，未执行删除。".into());
     }
-    let list = list_worktrees(repository)?;
+    let mut list = list_worktrees(repository)?;
     let survivor = list
         .worktrees
         .iter()
@@ -291,7 +291,9 @@ pub fn remove_worktree(
         "remove worktree",
     )?;
     checked(output, "remove worktree")?;
-    list_worktrees(&survivor).map_err(|error| format!("Worktree 已删除，但刷新列表失败：{error}"))
+    // The successful mutation is the commit boundary. Keep subsequent reads outside the close transaction.
+    list.worktrees.retain(|entry| entry.path != inspection.path);
+    Ok(list)
 }
 
 #[derive(Default)]

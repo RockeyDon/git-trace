@@ -24,6 +24,7 @@ pub struct CommandsState {
 #[derive(Default)]
 struct StateInner {
     session: Option<Arc<TerminalSession>>,
+    prepared: bool,
 }
 
 struct FlowState {
@@ -38,6 +39,7 @@ struct FlowState {
 pub(super) struct TerminalSession {
     id: String,
     process_group: Option<i32>,
+    shell_name: String,
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     flow: Mutex<FlowState>,
@@ -46,6 +48,43 @@ pub(super) struct TerminalSession {
 }
 
 impl CommandsState {
+    pub fn prepare_close(&self) -> Result<bool, String> {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| "Terminal state is unavailable")?;
+        let busy = inner
+            .session
+            .as_ref()
+            .map(|session| session.is_busy())
+            .transpose()?
+            .unwrap_or(false);
+        inner.prepared = true;
+        Ok(busy)
+    }
+
+    pub fn cancel_close(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.prepared = false;
+        }
+    }
+
+    pub(super) fn write(&self, id: &str, data: &[u8]) -> Result<(), String> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| "Terminal state is unavailable")?;
+        if inner.prepared || self.shutting_down.load(Ordering::Acquire) {
+            return Err("The project is closing.".into());
+        }
+        let session = inner
+            .session
+            .as_ref()
+            .filter(|session| session.id == id)
+            .ok_or("Terminal session was not found")?;
+        session.write(data)
+    }
+
     pub fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
         let session = self
@@ -79,6 +118,9 @@ impl CommandsState {
             .inner
             .lock()
             .map_err(|_| "Terminal state is unavailable".to_string())?;
+        if inner.prepared {
+            return Err("The project is closing.".into());
+        }
         if inner.session.is_some() {
             return Err("A terminal session is already open".to_string());
         }
@@ -137,6 +179,11 @@ impl CommandsState {
         let session = Arc::new(TerminalSession {
             id: id.clone(),
             process_group: child_pid.map(|pid| pid as i32),
+            shell_name: std::path::Path::new(&shell.path)
+                .file_name()
+                .expect("validated shell path")
+                .to_string_lossy()
+                .into_owned(),
             writer: Mutex::new(Some(writer)),
             master: Mutex::new(Some(pty.master)),
             flow: Mutex::new(FlowState {
@@ -242,6 +289,41 @@ impl CommandsState {
 }
 
 impl TerminalSession {
+    fn is_busy(&self) -> Result<bool, String> {
+        let flow = self
+            .flow
+            .lock()
+            .map_err(|_| "Could not inspect terminal state")?;
+        if flow.closed || flow.delivered_exit {
+            return Ok(false);
+        }
+        drop(flow);
+        let pid = self
+            .process_group
+            .ok_or("Could not inspect terminal shell process")?;
+        let master = self
+            .master
+            .lock()
+            .map_err(|_| "Could not inspect terminal PTY")?;
+        let foreground = master
+            .as_ref()
+            .and_then(|master| master.process_group_leader())
+            .ok_or("Could not inspect terminal foreground process")?;
+        if foreground != pid {
+            return Ok(true);
+        }
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-axo", "pid=,ppid=,comm="])
+            .output()
+            .map_err(|error| format!("Could not inspect terminal child processes: {error}"))?;
+        if !output.status.success() {
+            return Err("Could not inspect terminal child processes".into());
+        }
+        let snapshot =
+            String::from_utf8(output.stdout).map_err(|_| "Invalid terminal process snapshot")?;
+        process_snapshot_busy(&snapshot, pid, &self.shell_name)
+    }
+
     pub(super) fn write(&self, bytes: &[u8]) -> Result<(), String> {
         let mut writer = self
             .writer
@@ -350,6 +432,42 @@ impl TerminalSession {
         flow.closed = true;
         self.changed.notify_all();
     }
+}
+
+fn process_snapshot_busy(snapshot: &str, shell_pid: i32, shell_name: &str) -> Result<bool, String> {
+    let mut shell_found = false;
+    let mut busy = false;
+    for line in snapshot.lines() {
+        let mut fields = line.trim().splitn(2, char::is_whitespace);
+        let pid = fields.next().and_then(|value| value.parse::<i32>().ok());
+        let mut remaining = fields
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .splitn(2, char::is_whitespace);
+        let parent = remaining.next().and_then(|value| value.parse::<i32>().ok());
+        let command = remaining.next().unwrap_or_default().trim();
+        let (Some(pid), Some(parent)) = (pid, parent) else {
+            return Err("Invalid terminal process snapshot".into());
+        };
+        if command.is_empty() {
+            return Err("Invalid terminal process snapshot".into());
+        }
+        if parent == shell_pid {
+            busy = true;
+        }
+        if pid == shell_pid {
+            shell_found = true;
+            let current = std::path::Path::new(command)
+                .file_name()
+                .and_then(|name| name.to_str());
+            busy |= current != Some(shell_name);
+        }
+    }
+    if !shell_found {
+        return Err("Could not inspect terminal shell process".into());
+    }
+    Ok(busy)
 }
 
 fn watch_child(
@@ -580,6 +698,75 @@ mod tests {
         assert!(second.inner.lock().unwrap().session.is_none());
     }
 
+    fn test_session(master: Box<dyn MasterPty + Send>, process_id: Option<u32>) -> TerminalSession {
+        let writer = master.take_writer().unwrap();
+        TerminalSession {
+            id: "busy-test".into(),
+            process_group: process_id.map(|pid| pid as i32),
+            shell_name: "sh".into(),
+            writer: Mutex::new(Some(writer)),
+            master: Mutex::new(Some(master)),
+            flow: Mutex::new(FlowState {
+                closed: false,
+                reader_eof: false,
+                next_sequence: 0,
+                outstanding: BTreeMap::new(),
+                outstanding_bytes: 0,
+                delivered_exit: false,
+            }),
+            changed: Condvar::new(),
+            channel: Channel::new(|_| Ok(())),
+        }
+    }
+
+    #[test]
+    fn process_snapshot_detects_children_and_exec_replacing_shell() {
+        assert!(!process_snapshot_busy("100 1 /bin/sh\n200 1 /bin/ps\n", 100, "sh").unwrap());
+        assert!(process_snapshot_busy("100 1 /bin/sh\n200 100 /bin/sleep\n", 100, "sh").unwrap());
+        assert!(process_snapshot_busy("100 1 /bin/sleep\n", 100, "sh").unwrap());
+        assert!(process_snapshot_busy("200 1 /bin/ps\n", 100, "sh").is_err());
+        assert!(process_snapshot_busy("invalid\n", 100, "sh").is_err());
+    }
+
+    #[test]
+    fn close_reservation_distinguishes_idle_shell_from_foreground_and_background_jobs() {
+        let (pty, mut child) = open_test_shell(None);
+        drop(pty.slave);
+        let reader = output_stream(pty.master.as_ref());
+        let mut output = Vec::new();
+        read_until(&reader, &mut output, "GITTRACE_PROMPT>");
+        let session = Arc::new(test_session(pty.master, child.process_id()));
+        let state = CommandsState::default();
+        state.inner.lock().unwrap().session = Some(session.clone());
+        assert!(!state.prepare_close().unwrap());
+        assert!(state.write(&session.id, b"echo blocked\n").is_err());
+        state.cancel_close();
+        let master = session.master.lock().unwrap().take();
+        assert!(state.prepare_close().is_err());
+        assert!(!state.inner.lock().unwrap().prepared);
+        *session.master.lock().unwrap() = master;
+        state.write(&session.id, b"sleep 12345\n").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !session.is_busy().unwrap() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(state.prepare_close().unwrap());
+        state.cancel_close();
+        output.clear();
+        state.write(&session.id, b"\x03").unwrap();
+        read_until(&reader, &mut output, "GITTRACE_PROMPT>");
+        assert!(!session.is_busy().unwrap());
+        state.write(&session.id, b"sleep 12345 &\n").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !session.is_busy().unwrap() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(state.prepare_close().unwrap());
+        assert!(state.write(&session.id, b"echo blocked\n").is_err());
+        state.shutdown();
+        child.wait().unwrap();
+    }
+
     #[test]
     fn interactive_pty_uses_requested_directory_and_resizes() {
         use std::fs;
@@ -677,6 +864,7 @@ mod tests {
         let session = TerminalSession {
             id: "cleanup-test".into(),
             process_group: child.process_id().map(|pid| pid as i32),
+            shell_name: "sh".into(),
             writer: Mutex::new(Some(writer)),
             master: Mutex::new(Some(pty.master)),
             flow: Mutex::new(FlowState {

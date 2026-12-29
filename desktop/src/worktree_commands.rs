@@ -260,38 +260,53 @@ pub async fn worktree_remove(
     app: tauri::AppHandle,
     id: String,
     token: String,
+    close_token: Option<String>,
 ) -> Result<Library, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (_, repository) = saved_repository(&app, &id)?;
-        let shared = repository_locks::for_repository(&repository)?;
-        let _guard = shared.lock().map_err(|_| "仓库操作锁不可用。")?;
-        let (_, repository) = saved_repository(&app, &id)?;
-        let current = removal_context(&repository)?;
-        if current.token != token {
-            return Err("worktree 状态已变化，请重新检查后再删除。".into());
-        }
-        if !current.can_remove {
-            return Err(current
-                .reason
-                .unwrap_or_else(|| "当前 worktree 无法删除。".into()));
-        }
-        project_windows::close_worktree(&app, &repository.root)?;
-        let remaining = worktrees::remove_worktree(&repository, &repository.root, &token)?;
-        if let Some(survivor) = remaining
-            .worktrees
-            .iter()
-            .find(|entry| Path::new(&entry.path).is_dir())
-        {
-            if let Ok(repository) = Repository::discover(Path::new(&survivor.path)) {
-                let _ = project_windows::repository_changed(&app, &repository);
+        let result = (|| {
+            let (_, repository) = saved_repository(&app, &id)?;
+            let shared = repository_locks::for_repository(&repository)?;
+            let _guard = shared.lock().map_err(|_| "仓库操作锁不可用。")?;
+            let (_, repository) = saved_repository(&app, &id)?;
+            let current = removal_context(&repository)?;
+            if current.token != token {
+                return Err("worktree 状态已变化，请重新检查后再删除。".into());
             }
-        }
-        let library = app.state::<LibraryState>().delete(&id).map_err(|error| {
-            format!(
+            if !current.can_remove {
+                return Err(current
+                    .reason
+                    .unwrap_or_else(|| "当前 worktree 无法删除。".into()));
+            }
+            let remaining = project_windows::remove_worktree(
+                &app,
+                &repository.root,
+                close_token.as_deref(),
+                || worktrees::remove_worktree(&repository, &repository.root, &token),
+            )?;
+            if let Some(survivor) = remaining
+                .worktrees
+                .iter()
+                .find(|entry| Path::new(&entry.path).is_dir())
+            {
+                if let Ok(repository) = Repository::discover(Path::new(&survivor.path)) {
+                    let _ = project_windows::repository_changed(&app, &repository);
+                }
+            }
+            let library = app.state::<LibraryState>().delete(&id).map_err(|error| {
+                format!(
                 "worktree 已从磁盘删除，项目库记录清理失败，可使用“从项目列表移除”重试。{error}"
             )
-        })?;
-        project_library::announce(&app, library)
+            })?;
+            project_library::announce(&app, library)
+        })();
+        if result.is_err() {
+            if let Some(token) = close_token {
+                let _ = app
+                    .state::<project_windows::ProjectWindows>()
+                    .cancel(&token);
+            }
+        }
+        result
     })
     .await
     .map_err(|error| error.to_string())?

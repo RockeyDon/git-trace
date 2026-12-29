@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useProjectActive } from './project-scope';
 import type { FileDiff } from './diff';
 import { useElementSize } from './element-size';
 import { diffRowHeight, indexedDiffLine, indexDiff, diffRange, orderedDiffSelection, selectedDiffText } from './diff-virtualization';
@@ -32,7 +33,8 @@ export function moveDiffCaret(text: string, starts: readonly number[], point: Di
 export function VirtualDiff({ diff, label = '统一差异内容', onReturn, onForward, searchScope }: {
   diff: FileDiff; label?: string; onReturn?: () => void; onForward?: () => void; searchScope?: string;
 }) {
-  const [viewport, size] = useElementSize();
+  const active = useProjectActive();
+  const [viewport, size] = useElementSize(active);
   const [scrollTop, setScrollTop] = useState(0);
   const [selection, setSelection] = useState<DiffSelection | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -52,7 +54,7 @@ export function VirtualDiff({ diff, label = '统一差异内容', onReturn, onFo
     return findTextLines(lines(), query);
   }, [diff, index, query]);
   useShortcut('content.find', () => setSearchOpen(true), { scope: searchScope, priority: 30, target: () => root.current });
-  const closeSearch = () => { setSearchOpen(false); viewport.current?.focus({ preventScroll: true }); };
+  const closeSearch = () => { setSearchOpen(false); if (active) viewport.current?.focus({ preventScroll: true }); };
   const revealMatch = (at: number) => {
     const match = matches[at];
     if (!match) return;
@@ -144,7 +146,7 @@ export function VirtualDiff({ diff, label = '统一差异内容', onReturn, onFo
   }
 
   useEffect(() => {
-    if (!dragging) return;
+    if (!active || !dragging) return;
     let frame = 0;
     const tick = () => {
       const pointer = drag.current;
@@ -163,11 +165,11 @@ export function VirtualDiff({ diff, label = '统一差异内容', onReturn, onFo
     };
     frame = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(frame); drag.current = null; };
-  }, [diff, index, dragging]);
+  }, [active, diff, index, dragging]);
 
   useEffect(() => { select(null); setCaret({ row: 0, column: 0 }); setKeyboardCaret(false); }, [diff]);
   useLayoutEffect(() => {
-    if (!keyboardCaret) return;
+    if (!active || !keyboardCaret) return;
     const panel = viewport.current;
     if (!panel) return;
     const top = caret.row * diffRowHeight + 4;
@@ -181,10 +183,10 @@ export function VirtualDiff({ diff, label = '统一差异内容', onReturn, onFo
       if (position.left < bounds.left + 15) panel.scrollLeft -= bounds.left + 15 - position.left;
       else if (position.right > bounds.left + panel.clientWidth - 15) panel.scrollLeft += position.right - bounds.left - panel.clientWidth + 15;
     }
-  }, [caret, keyboardCaret, first, last]);
+  }, [active, caret, keyboardCaret, first, last]);
   useLayoutEffect(() => {
-    if (drag.current) extend(drag.current.x, drag.current.y);
-  }, [scrollTop]);
+    if (active && drag.current) extend(drag.current.x, drag.current.y);
+  }, [active, scrollTop]);
   const ordered = selection ? orderedDiffSelection(selection) : null;
   return <div ref={root} className="diff-content-root">{searchOpen && <SearchBar label={`查找${label}`} query={query} onQuery={setQuery}
     onClose={closeSearch} count={`${matches.length ? matchIndex + 1 : 0} / ${matches.length}`}

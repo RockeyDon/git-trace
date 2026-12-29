@@ -131,7 +131,7 @@ fn corrupt_or_unsupported_library_is_preserved_and_can_be_retried() {
     fs::write(&state.path, "invalid json").unwrap();
     assert!(state.load().unwrap_err().contains("projects.json"));
     assert_eq!(fs::read_to_string(&state.path).unwrap(), "invalid json");
-    fs::write(&state.path, r#"{"version":3,"entries":[]}"#).unwrap();
+    fs::write(&state.path, r#"{"version":4,"entries":[]}"#).unwrap();
     assert!(state.load().unwrap_err().contains("版本"));
     fs::write(&state.path, r#"{"version":1,"entries":[]}"#).unwrap();
     assert!(state.load().unwrap().entries.is_empty());
@@ -188,7 +188,7 @@ fn migrates_legacy_library_and_rejects_missing_or_duplicate_positions_in_current
     ]});
     fs::write(&state.path, legacy.to_string()).unwrap();
     let migrated = state.load().unwrap();
-    assert_eq!(migrated.version, 2);
+    assert_eq!(migrated.version, 3);
     assert_eq!(migrated.entries[0].position, Position { column: 0, row: 0 });
     assert_eq!(migrated.entries[1].position, Position { column: 1, row: 0 });
     assert_eq!(migrated.entries[2].position, Position { column: 0, row: 0 });
@@ -196,7 +196,7 @@ fn migrates_legacy_library_and_rejects_missing_or_duplicate_positions_in_current
         serde_json::from_slice::<Library>(&fs::read(&state.path).unwrap())
             .unwrap()
             .version,
-        2
+        3
     );
     let mut invalid = serde_json::to_value(&migrated).unwrap();
     invalid["entries"][0]
@@ -207,6 +207,69 @@ fn migrates_legacy_library_and_rejects_missing_or_duplicate_positions_in_current
     let mut collision = migrated.clone();
     collision.entries[1].position = collision.entries[0].position;
     assert!(validate(&collision).is_err());
+}
+
+#[test]
+fn migrates_version_two_preserving_entries() {
+    let fixture = Fixture::new();
+    let state = fixture.state();
+    let mut previous = state.create_folder(None, "keep".into()).unwrap();
+    previous.version = 2;
+    fs::write(&state.path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let migrated = fixture.state().load().unwrap();
+    assert_eq!(migrated.version, 3);
+    assert_eq!(migrated.entries[0].name, "keep");
+    assert!(migrated.last_session.is_none());
+}
+
+#[test]
+fn consumes_restoration_before_any_later_library_write() {
+    let fixture = Fixture::new();
+    let state = fixture.state();
+    state.create_folder(None, "keep".into()).unwrap();
+    let path = fixture.0.join("project").to_string_lossy().into_owned();
+    state
+        .save_session(LastSession {
+            projects: vec![SavedProject {
+                name: "project".into(),
+                path: path.clone(),
+                library_id: Some("project-id".into()),
+            }],
+            active: path.clone(),
+        })
+        .unwrap();
+    let consumed = state.consume_session().unwrap().unwrap();
+    assert_eq!(consumed.projects[0].path, path);
+    assert_eq!(
+        consumed.projects[0].library_id.as_deref(),
+        Some("project-id")
+    );
+    assert_eq!(consumed.active, path);
+    assert!(state.consume_session().unwrap().is_none());
+    assert!(fixture.state().consume_session().unwrap().is_none());
+    state.create_folder(None, "later".into()).unwrap();
+    let restarted = fixture.state().load().unwrap();
+    assert!(restarted.last_session.is_none());
+    assert_eq!(restarted.entries.len(), 2);
+}
+
+#[test]
+fn failed_session_consume_preserves_cache_until_durable_clear_succeeds() {
+    let fixture = Fixture::new();
+    let state = fixture.state();
+    state
+        .save_session(LastSession {
+            projects: Vec::new(),
+            active: "library".into(),
+        })
+        .unwrap();
+    fs::remove_file(&state.path).unwrap();
+    fs::create_dir(&state.path).unwrap();
+    assert!(state.consume_session().is_err());
+    assert!(state.load().unwrap().last_session.is_some());
+    fs::remove_dir(&state.path).unwrap();
+    assert!(state.consume_session().unwrap().is_some());
+    assert!(state.consume_session().unwrap().is_none());
 }
 
 #[test]

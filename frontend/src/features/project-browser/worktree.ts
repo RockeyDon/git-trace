@@ -89,6 +89,6 @@ export async function createWorktree(request: CreateWorktree): Promise<{ library
   if (!library.entries.some(entry => entry.id === entryId && entry.kind === 'project')) throw new Error('创建结果缺少 worktree 项目。');
   return { library, entryId };
 }
-export async function removeWorktree(id: string, token: string): Promise<Library> {
-  return validateLibrary(await invoke('worktree_remove', { id, token }));
+export async function removeWorktree(id: string, token: string, closeToken?: string): Promise<Library> {
+  return validateLibrary(await invoke('worktree_remove', { id, token, closeToken }));
 }

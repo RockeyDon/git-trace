@@ -1,6 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import type { CSSProperties, ReactNode } from 'react';
 import { HistoryWorkspace, useHistoryWorkspace } from '../features/history';
 import { FileStatusPanel } from '../features/file-status/file-status-panel';
@@ -10,7 +8,8 @@ import { useElementSize } from '../shared/element-size';
 import { ResizeHandle } from '../shared/resize-handle';
 import { RepositorySidebar } from '../features/repository-sidebar';
 import { RepositoryOperationsProvider, RepositoryOperationBanner, useRepositoryOperations, type Target } from '../features/repository-operations';
-import { repositoryChanged } from '../shared/repository-events';
+import { useRepositoryEvents } from '../shared/repository-events';
+import { useProjectScope, useProjectActive, useProjectInvoke } from '../shared/project-scope';
 import { dividerWidth, panelMinimum, panelWidths, type PanelId, type PanelWeights } from './panel-layout';
 import './dock.css';
 import { ThemeControl } from '../theme/theme-control';
@@ -60,16 +59,9 @@ function restoreMemory(element: HTMLElement, memory: FocusMemory) {
   element.scrollLeft = memory.scrollLeft;
 }
 
-export function ProjectWorkspace({ project }: { project: { id: string; name: string; path: string } }) {
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen('repository-shared-changed', () => repositoryChanged()).then(stop => {
-      if (active) unlisten = stop;
-      else stop();
-    }).catch(error => console.error('Could not listen for shared repository changes', error));
-    return () => { active = false; unlisten?.(); };
-  }, []);
+export function ProjectWorkspace({ project }: { project: { runtimeId: string; id?: string; name: string; path: string; error?: string } }) {
+  const invoke = useProjectInvoke();
+  const { repositoryChanged } = useRepositoryEvents();
   const openFile = (target: Target) => invoke<void>('open_worktree_file', { snapshotId: target.snapshotId, entryId: target.entryId });
   return <IdentityProvider><RepositoryOperationsProvider repository={project.path} onRefresh={repositoryChanged} onOpenFile={openFile}>
     <Workspace projectName={project.name} />
@@ -77,15 +69,21 @@ export function ProjectWorkspace({ project }: { project: { id: string; name: str
 }
 
 function Workspace({ projectName }: { projectName: string }) {
+  const scope = useProjectScope();
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const { repositoryChanged } = useRepositoryEvents();
+  const ids = Object.fromEntries(regions.map(region => [region, `${scope?.runtimeId ?? 'workspace'}-${regionIds[region]}`])) as Record<Region, string>;
   const ops = useRepositoryOperations();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(208);
-  const [shell, shellSize] = useElementSize();
+  const [shell, shellSize] = useElementSize(active);
   const [statusOpen, setStatusOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [weights, setWeights] = useState<PanelWeights>({ status: 1, history: 1.2, commands: 1 });
-  const [surface, size] = useElementSize();
+  const [surface, size] = useElementSize(active);
   const historyStore = useHistoryWorkspace();
   const lastFocus = useRef(new Map<Region, FocusMemory>());
   const stopPendingFocus = useRef<(() => void) | null>(null);
@@ -104,12 +102,13 @@ function Workspace({ projectName }: { projectName: string }) {
   const rememberActiveRegion = () => {
     const element = document.activeElement;
     if (!(element instanceof HTMLElement)) return;
-    const region = regions.find(id => document.getElementById(regionIds[id])?.contains(element));
-    if (region && element.id !== regionIds[region]) lastFocus.current.set(region, rememberFocus(element));
+    const region = regions.find(id => document.getElementById(ids[id])?.contains(element));
+    if (region && element.id !== ids[region]) lastFocus.current.set(region, rememberFocus(element));
   };
   const focusRegion = (region: Region, waitForPrimary = true) => {
+    if (!activeRef.current) return;
     stopPendingFocus.current?.();
-    const root = document.getElementById(regionIds[region]);
+    const root = document.getElementById(ids[region]);
     const memory = root?.contains(document.activeElement) ? undefined : lastFocus.current.get(region);
     const previous = root ? rememberedElement(root, memory) : null;
     const target = previous ?? root?.querySelector<HTMLElement>(preferredFocus[region]);
@@ -131,7 +130,7 @@ function Workspace({ projectName }: { projectName: string }) {
     const observer = new MutationObserver(() => {
       if (document.activeElement !== initial || !canFocus(root)) { stop(); return; }
       const loaded = root.querySelector<HTMLElement>(primary);
-      if (canFocus(loaded)) { stop(); loaded.focus({ preventScroll: true }); }
+      if (activeRef.current && canFocus(loaded)) { stop(); loaded.focus({ preventScroll: true }); }
     });
     observer.observe(root, { childList: true, subtree: true });
     document.addEventListener('keydown', stop, true);
@@ -157,7 +156,7 @@ function Workspace({ projectName }: { projectName: string }) {
   };
   const toggle = (region: Region, trigger?: Event) => {
     rememberActiveRegion();
-    const root = document.getElementById(regionIds[region]);
+    const root = document.getElementById(ids[region]);
     const shouldRestore = root?.contains(document.activeElement);
     setVisible(region, !visibility[region]);
     const generation = beginFocusRequest(trigger);
@@ -167,16 +166,16 @@ function Workspace({ projectName }: { projectName: string }) {
       const next = [...regions.slice(index + 1), ...regions.slice(0, index)].find(id => visibility[id]);
       if (next) setFocusRequest({ region: next, generation });
       else requestAnimationFrame(() => {
-        if (generation === interactions.current) document.querySelector<HTMLElement>('.dock-buttons button')?.focus();
+        if (activeRef.current && generation === interactions.current) scope?.rootRef.current?.querySelector<HTMLElement>('.dock-buttons button')?.focus();
       });
     }
   };
   const cycle = (backward: boolean, trigger?: Event) => {
     const visibleRegions = regions.filter(id => visibility[id]);
-    const at = visibleRegions.findIndex(id => document.getElementById(regionIds[id])?.contains(document.activeElement));
+    const at = visibleRegions.findIndex(id => document.getElementById(ids[id])?.contains(document.activeElement));
     const next = backward ? (at < 0 ? visibleRegions.length - 1 : (at + visibleRegions.length - 1) % visibleRegions.length) : (at + 1) % visibleRegions.length;
     if (visibleRegions[next]) reveal(visibleRegions[next], undefined, trigger);
-    else document.querySelector<HTMLElement>('.dock-buttons button')?.focus();
+    else scope?.rootRef.current?.querySelector<HTMLElement>('.dock-buttons button')?.focus();
   };
   useShortcut('panel.sidebar', event => reveal('sidebar', undefined, event));
   useShortcut('panel.status', event => reveal('status', undefined, event));
@@ -198,13 +197,13 @@ function Workspace({ projectName }: { projectName: string }) {
   useShortcut('view.refresh', event => {
     stopPendingFocus.current?.();
     const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const region = regions.find(id => document.getElementById(regionIds[id])?.contains(origin));
-    const root = region ? document.getElementById(regionIds[region]) : null;
+    const region = regions.find(id => document.getElementById(ids[id])?.contains(origin));
+    const root = region ? document.getElementById(ids[region]) : null;
     const memory = origin ? rememberFocus(origin) : null;
     const generation = beginFocusRequest(event);
     if (root && memory) {
       const restore = () => {
-        if (generation !== interactions.current) return;
+        if (!activeRef.current || generation !== interactions.current) return;
         const active = document.activeElement;
         if (active && active !== document.body && active !== memory.element && !root.contains(active)) return;
         const target = rememberedElement(root, memory);
@@ -218,35 +217,42 @@ function Workspace({ projectName }: { projectName: string }) {
     } else { repositoryChanged(); void ops.reloadContext(); }
   }, { allowInInput: true });
   useLayoutEffect(() => {
-    if (!focusRequest) return;
+    if (!active || !focusRequest) return;
     if (focusRequest.generation !== interactions.current) { setFocusRequest(null); return; }
     focusRegion(focusRequest.region, !focusRequest.event);
     const event = focusRequest.event;
     if (!event) { setFocusRequest(null); return; }
     const frame = requestAnimationFrame(() => {
-      if (focusRequest.generation === interactions.current) window.dispatchEvent(new Event(event));
+      if (activeRef.current && focusRequest.generation === interactions.current) window.dispatchEvent(new CustomEvent(event, { detail: { runtimeId: scope?.runtimeId } }));
       setFocusRequest(null);
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusRequest]);
+  }, [active, focusRequest]);
   useEffect(() => {
-    const revealIdentity = () => {
+    const revealIdentity = (event: Event) => {
+      if ((event as CustomEvent<{ runtimeId?: string }>).detail?.runtimeId !== scope?.runtimeId) return;
+      if (!activeRef.current) return;
       setStatusOpen(true);
       setFocusRequest({ region: 'status', event: 'identity-reveal', generation: beginFocusRequest() });
     };
-    const revealHistory = () => setHistoryOpen(true);
+    const revealHistory = (event: Event) => {
+      if ((event as CustomEvent<{ runtimeId?: string }>).detail?.runtimeId === scope?.runtimeId && activeRef.current) setHistoryOpen(true);
+    };
     window.addEventListener('identity-open', revealIdentity);
     window.addEventListener('history-reveal', revealHistory);
     return () => {
       window.removeEventListener('identity-open', revealIdentity);
       window.removeEventListener('history-reveal', revealHistory);
     };
-  }, []);
+  }, [scope?.runtimeId]);
+  useLayoutEffect(() => {
+    if (!active) { interactions.current++; stopPendingFocus.current?.(); setFocusRequest(null); }
+  }, [active]);
   const opened: Record<PanelId, boolean> = { status: statusOpen, history: historyOpen, commands: commandsOpen };
   const panels: { id: PanelId; label: string; elementId: string; content: ReactNode }[] = [
-    { id: 'status', label: '文件状态', elementId: 'dock-file-status', content: <FileStatusPanel open={statusOpen} /> },
-    { id: 'history', label: '提交历史', elementId: 'dock-history', content: <HistoryWorkspace open={historyOpen} store={historyStore} /> },
-    { id: 'commands', label: '命令', elementId: 'dock-commands', content: <CommandPanel open={commandsOpen} /> },
+    { id: 'status', label: '文件状态', elementId: ids.status, content: <FileStatusPanel open={statusOpen} /> },
+    { id: 'history', label: '提交历史', elementId: ids.history, content: <HistoryWorkspace open={historyOpen} store={historyStore} /> },
+    { id: 'commands', label: '命令', elementId: ids.commands, content: <CommandPanel open={commandsOpen} /> },
   ];
   const visible = panels.filter(panel => opened[panel.id]).map(panel => panel.id);
   const total = Math.max(0, size.width - 14 - Math.max(0, visible.length - 1) * dividerWidth);
@@ -254,19 +260,20 @@ function Workspace({ projectName }: { projectName: string }) {
   const trackWidth = visible.reduce((sum, id) => sum + widths[id], 0) + Math.max(0, visible.length - 1) * dividerWidth;
   const sidebarMax = Math.max(164, Math.min(480, shellSize.width - panelMinimum - dividerWidth));
   const actualSidebarWidth = Math.min(sidebarWidth, sidebarMax);
-  return <div ref={shell} className="dock-shell" data-sidebar-open={sidebarOpen} onFocusCapture={event => {
+  return <div ref={element => { shell.current = element; if (scope) scope.rootRef.current = element; }}
+    className="dock-shell" data-sidebar-open={sidebarOpen} onFocusCapture={event => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
-    const region = regions.find(id => document.getElementById(regionIds[id])?.contains(target));
-    if (region && target.id !== regionIds[region]) lastFocus.current.set(region, rememberFocus(target));
+    const region = regions.find(id => document.getElementById(ids[id])?.contains(target));
+    if (region && target.id !== ids[region]) lastFocus.current.set(region, rememberFocus(target));
   }} onBlurCapture={event => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
-    const region = regions.find(id => document.getElementById(regionIds[id])?.contains(target));
-    if (region && target.id !== regionIds[region]) lastFocus.current.set(region, rememberFocus(target));
+    const region = regions.find(id => document.getElementById(ids[id])?.contains(target));
+    if (region && target.id !== ids[region]) lastFocus.current.set(region, rememberFocus(target));
   }}
     style={{ '--sidebar-width': `${actualSidebarWidth}px` } as CSSProperties}>
-    <div id="repository-sidebar" className="sidebar-slot" hidden={!sidebarOpen} tabIndex={-1} data-keyboard-scope="sidebar">
+    <div id={ids.sidebar} className="sidebar-slot" hidden={!sidebarOpen} tabIndex={-1} data-keyboard-scope="sidebar">
       <RepositorySidebar open={sidebarOpen} projectName={projectName} />
     </div>
     {sidebarOpen && <ResizeHandle axis="x" label="调整侧栏宽度" className="sidebar-divider" min={164} max={sidebarMax}
@@ -300,13 +307,13 @@ function Workspace({ projectName }: { projectName: string }) {
       <RepositoryOperationBanner />
       <div className="dock-buttons">
         <IconButton icon="sidebar" label="侧栏" shortcut="panel.toggleSidebar" aria-expanded={sidebarOpen}
-          aria-controls="repository-sidebar" onClick={() => toggle('sidebar')} />
+          aria-controls={ids.sidebar} onClick={() => toggle('sidebar')} />
         <IconButton icon="file" label="文件状态" shortcut="panel.toggleStatus" aria-expanded={statusOpen}
-          aria-controls="dock-file-status" onClick={() => toggle('status')} />
+          aria-controls={ids.status} onClick={() => toggle('status')} />
         <IconButton icon="history" label="提交历史" shortcut="panel.toggleHistory" aria-expanded={historyOpen}
-          aria-controls="dock-history" onClick={() => toggle('history')} />
+          aria-controls={ids.history} onClick={() => toggle('history')} />
         <IconButton icon="terminal" label="命令" shortcut="panel.toggleCommands" aria-expanded={commandsOpen}
-          aria-controls="dock-commands" onClick={() => toggle('commands')} />
+          aria-controls={ids.commands} onClick={() => toggle('commands')} />
       </div>
     </footer>
   </div>;

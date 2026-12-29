@@ -24,7 +24,7 @@ test('工作台快捷键打开聚焦、收起及帮助恢复焦点', async ({ pa
   await expect(page.getByRole('grid', { name: '提交历史' })).toBeVisible();
   await page.keyboard.press('Meta+Alt+2');
   await page.keyboard.press('Meta+Control+2');
-  await expect(page.locator('#dock-file-status')).toHaveAttribute('data-closed', 'true');
+  await expect(page.locator('.project-view:not([hidden]) [id$="dock-file-status"]')).toHaveAttribute('data-closed', 'true');
   const panels = [
     { scope: 'sidebar', label: '侧栏' }, { scope: 'status', label: '文件状态' },
     { scope: 'history', label: '提交历史' }, { scope: 'commands', label: '命令' },
@@ -77,6 +77,8 @@ test('项目库从首次 Tab 导航、单次打开、跨目录剪切与命名菜
   await expect(page.locator('.project-tile:focus')).toHaveAttribute('data-entry-id', 'project-0');
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await calls(page, 'project_open')).length).toBe(1);
+  await page.getByRole('tab', { name: '项目库', exact: true }).click();
+  await page.locator('[data-entry-id="project-0"]').focus();
   await page.keyboard.press('Meta+x');
   await expect(page.locator('[data-entry-id="project-0"]')).toHaveAttribute('data-cut', 'true');
   await page.keyboard.press('Home');

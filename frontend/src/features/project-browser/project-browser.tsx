@@ -15,6 +15,7 @@ import { ProjectDialog } from './project-dialog';
 import './project-browser.css';
 import { ThemeControl } from '../../theme/theme-control';
 import { SearchBar } from '../../shared/search-bar';
+import { useProjectActive } from '../../shared/project-scope';
 
 type Action = 'create' | 'add' | 'open' | 'rename' | 'delete' | 'worktree-create' | 'worktree-remove';
 type Menu = { x: number; y: number; entry?: LibraryEntry; trigger: HTMLElement };
@@ -23,6 +24,9 @@ const dragType = 'application/x-gittrace-library-entry';
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export function ProjectBrowser() {
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const [library, setLibrary] = useState<Library | null>(null);
   const [parentId, setParentId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -51,9 +55,17 @@ export function ProjectBrowser() {
   const [searchActive, setSearchActive] = useState(0);
   const statusRequest = useRef(0);
   const restoreTarget = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (active) return;
+    setMenu(null);
+    setSearching(false);
+    setSearchQuery('');
+    setDropTarget(undefined);
+  }, [active]);
 
   function focusTile(id?: string) {
     requestAnimationFrame(() => {
+      if (!activeRef.current) return;
       const target = id ? Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[data-entry-id]') ?? [])
         .find(element => element.dataset.entryId === id) : restoreTarget.current;
       if (target?.isConnected) target.focus({ preventScroll: true });
@@ -95,7 +107,7 @@ export function ProjectBrowser() {
       setFocusId(current => current && !result.entries.some(entry => entry.id === current) ? null : current);
       setCutId(current => current && !result.entries.some(entry => entry.id === current) ? null : current);
       const restore = restoreFocus.current;
-      if (restore && (document.activeElement === document.body || grid.current?.contains(document.activeElement))) {
+      if (activeRef.current && restore && (document.activeElement === document.body || grid.current?.contains(document.activeElement))) {
         const parent = result.entries.find(entry => entry.id === restore.parentId && entry.kind === 'folder')?.id ?? null;
         const siblings = childEntries(result, parent);
         const oldIndex = siblings.findIndex(entry => entry.id === restore.id);
@@ -118,7 +130,7 @@ export function ProjectBrowser() {
       if (mounted.current) unlisten = stop;
       else stop();
     }).catch(cause => { if (mounted.current) setError(message(cause)); });
-    const changed = () => void refresh();
+    const changed = () => { if (activeRef.current) void refresh(); };
     window.addEventListener('project-library-changed', changed);
     window.addEventListener('focus', changed);
     return () => {
@@ -132,7 +144,7 @@ export function ProjectBrowser() {
   const current = library?.entries.find(entry => entry.id === parentId);
   parentIdRef.current = parentId;
   const selectedEntry = entries.find(entry => entry.id === focusId) ?? entries.find(entry => entry.id === selected);
-  const keyboardEnabled = !!library && !busy && !dialog && !projectDialog && !worktreeDialog && !menu;
+  const keyboardEnabled = active && !!library && !busy && !dialog && !projectDialog && !worktreeDialog && !menu;
 
   useShortcut('library.add', () => { if (!inFlight.current) choose('add'); }, { scope: 'library', enabled: keyboardEnabled });
   useShortcut('library.folder', () => { if (!inFlight.current) choose('create'); }, { scope: 'library', enabled: keyboardEnabled });
@@ -165,7 +177,8 @@ export function ProjectBrowser() {
   useEffect(() => {
     if (!searching) return;
     const keyDown = (event: globalThis.KeyboardEvent) => {
-      if (!(event.target instanceof HTMLInputElement) || event.target.getAttribute('aria-label') !== '搜索项目库') return;
+      if (!activeRef.current || !(event.target instanceof HTMLInputElement)
+        || event.target.getAttribute('aria-label') !== '搜索项目库') return;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const offset = event.key === 'ArrowUp' ? -1 : 1;

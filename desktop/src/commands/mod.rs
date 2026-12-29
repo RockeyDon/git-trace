@@ -28,8 +28,11 @@ pub enum TerminalEvent {
 }
 
 #[tauri::command]
-pub async fn list_shells(window: tauri::WebviewWindow) -> Result<shells::ShellCatalog, String> {
-    let _project = crate::project_windows::resolve(&window)?;
+pub async fn list_shells(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<shells::ShellCatalog, String> {
+    let _project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(shells::discover)
         .await
         .map_err(|error| format!("Shell discovery worker failed: {error}"))?
@@ -38,12 +41,13 @@ pub async fn list_shells(window: tauri::WebviewWindow) -> Result<shells::ShellCa
 #[tauri::command]
 pub async fn open_terminal(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     shell_id: String,
     cols: u16,
     rows: u16,
     on_event: Channel<TerminalEvent>,
 ) -> Result<OpenTerminalResult, String> {
-    let project = crate::project_windows::resolve(&window)?;
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         project
             .commands
@@ -56,14 +60,13 @@ pub async fn open_terminal(
 #[tauri::command]
 pub async fn write_terminal(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     session_id: String,
     data: String,
 ) -> Result<(), String> {
-    let project = crate::project_windows::resolve(&window)?;
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        project
-            .commands
-            .with_session(&session_id, |session| session.write(data.as_bytes()))
+        project.commands.write(&session_id, data.as_bytes())
     })
     .await
     .map_err(|error| format!("Terminal worker failed: {error}"))?
@@ -72,11 +75,12 @@ pub async fn write_terminal(
 #[tauri::command]
 pub async fn resize_terminal(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     session_id: String,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    let project = crate::project_windows::resolve(&window)?;
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         project
             .commands
@@ -89,10 +93,11 @@ pub async fn resize_terminal(
 #[tauri::command]
 pub async fn acknowledge_terminal(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     session_id: String,
     sequence: u64,
 ) -> Result<(), String> {
-    let project = crate::project_windows::resolve(&window)?;
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         project
             .commands
@@ -105,9 +110,10 @@ pub async fn acknowledge_terminal(
 #[tauri::command]
 pub async fn close_terminal(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     session_id: String,
 ) -> Result<(), String> {
-    let project = crate::project_windows::resolve(&window)?;
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || project.commands.close(&session_id))
         .await
         .map_err(|error| format!("Terminal worker failed: {error}"))?

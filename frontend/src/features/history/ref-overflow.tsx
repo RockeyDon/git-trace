@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from '../../shared/project-scope';
 import { Icon } from '../../shared/icons';
 import { listenOutsideInteraction, registerFloatingPanel, withinFloatingBoundary } from '../../shared/outside-interaction';
 import { menuItems, useRepositoryOperations, type Target } from '../repository-operations';
@@ -28,6 +28,8 @@ export function RefOverflow({ refs, hiddenCount }: { refs: RepositoryRef[]; hidd
 }
 
 function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: RepositoryRef[]; hiddenCount: number }) & { tabIndex?: number }) {
+  const active = useProjectActive();
+  useLayoutEffect(() => { if (!active) setOpen(false); }, [active]);
   const refItem = 'refItem' in props ? props.refItem : undefined;
   const refs = 'refs' in props ? props.refs : undefined;
   const hiddenCount = 'hiddenCount' in props ? props.hiddenCount : 0;
@@ -43,7 +45,7 @@ function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: Repositor
   useLayoutEffect(() => {
     const trigger = triggerRef.current;
     const panel = panelRef.current;
-    if (!open || !trigger || !panel) return;
+    if (!active || !open || !trigger || !panel) return;
 
     let anchorVisible = true;
     const positionPanel = () => {
@@ -81,12 +83,12 @@ function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: Repositor
       window.removeEventListener('resize', positionPanel);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, refs, detail]);
+  }, [active, open, refs, detail]);
 
   useLayoutEffect(() => {
     const trigger = triggerRef.current;
     const panel = panelRef.current;
-    if (!open || !trigger || !panel) return;
+    if (!active || !open || !trigger || !panel) return;
     panel.focus({ preventScroll: true });
 
     const isInside = (target: Node | null) => withinFloatingBoundary(target, [trigger, panel]);
@@ -110,11 +112,11 @@ function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: Repositor
       outside(); unregister();
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open]);
+  }, [active, open]);
 
   useLayoutEffect(() => {
-    if (open) panelRef.current?.focus({ preventScroll: true });
-  }, [open, detail]);
+    if (active && open) panelRef.current?.focus({ preventScroll: true });
+  }, [active, open, detail]);
 
   return <>
     <button ref={triggerRef} className={refItem ? `ref-badge ref-${refItem.kind}` : 'ref-overflow-trigger'} type="button" title={refItem?.name}
@@ -133,7 +135,7 @@ function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: Repositor
       }}>
       {refItem ? <><Icon name={refItem.kind} /><span className="truncate">{shortRef(refItem)}</span></> : `+${hiddenCount}`}
     </button>
-    {open && createPortal(<section ref={panelRef} id={panelId} className="ref-overflow-panel" data-keyboard-overlay="true"
+    {open && <ProjectPortal><section ref={panelRef} id={panelId} className="ref-overflow-panel" data-keyboard-overlay="true"
       aria-labelledby={`${panelId}-title`} tabIndex={-1}
       onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
        onDragStart={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onKeyDown={event => {
@@ -168,6 +170,6 @@ function ReferencePopover(props: ({ refItem: RepositoryRef } | { refs: Repositor
           <span className="ref-overflow-name">{shortRef(ref)}</span>
         </button></li>)}
       </ul>}
-    </section>, document.body)}
+    </section></ProjectPortal>}
   </>;
 }

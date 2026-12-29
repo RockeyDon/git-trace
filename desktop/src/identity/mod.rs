@@ -228,11 +228,12 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
 
 async fn run(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     mutate: bool,
     task: impl FnOnce(&Repository, &IdentityStore) -> Result<State, String> + Send + 'static,
 ) -> Result<State, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let project = crate::project_windows::resolve(&window)?;
+        let project = crate::project_windows::resolve(&window, &runtime_id)?;
         let _guard = project.operations.mutation_guard()?;
         let store = window.state::<IdentityStore>();
         let result = task(&project.repository, &store);
@@ -251,17 +252,21 @@ async fn run(
 }
 
 #[tauri::command]
-pub async fn identity_load(window: tauri::WebviewWindow) -> Result<State, String> {
-    run(window, false, inspect).await
+pub async fn identity_load(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<State, String> {
+    run(window, runtime_id, false, inspect).await
 }
 
 #[tauri::command]
 pub async fn identity_create(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     name: String,
     email: String,
 ) -> Result<State, String> {
-    run(window, true, move |repo, store| {
+    run(window, runtime_id, true, move |repo, store| {
         let _guard = store.mutation.lock().map_err(|_| "身份配置状态不可用。")?;
         let mut library = store.read()?;
         library.add(name, email)?;
@@ -274,10 +279,11 @@ pub async fn identity_create(
 #[tauri::command]
 pub async fn identity_delete(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     id: String,
     expected_revision: Option<String>,
 ) -> Result<State, String> {
-    run(window, true, move |repo, store| {
+    run(window, runtime_id, true, move |repo, store| {
         delete_identity(repo, store, &id, expected_revision.as_deref())
     })
     .await
@@ -300,9 +306,10 @@ pub fn delete_identity(
 #[tauri::command]
 pub async fn identity_confirm(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     expected_revision: Option<String>,
 ) -> Result<State, String> {
-    run(window, true, move |repo, store| {
+    run(window, runtime_id, true, move |repo, store| {
         confirm(repo, store, expected_revision.as_deref())
     })
     .await
@@ -311,10 +318,11 @@ pub async fn identity_confirm(
 #[tauri::command]
 pub async fn identity_select(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     id: String,
     expected_revision: Option<String>,
 ) -> Result<State, String> {
-    run(window, true, move |repo, store| {
+    run(window, runtime_id, true, move |repo, store| {
         select_identity(repo, store, &id, expected_revision.as_deref())
     })
     .await

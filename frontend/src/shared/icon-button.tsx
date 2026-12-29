@@ -1,18 +1,20 @@
 import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from './project-scope';
 import { Icon, type IconName } from './icons';
 import { shortcutAria, shortcutLabel, type ShortcutId } from './shortcut-keys';
 
 type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'aria-label'> & { icon: IconName; label: string; tooltip?: string; shortcut?: ShortcutId };
 
 export function IconButton({ icon, label, tooltip = label, shortcut, className, ...props }: Props) {
+  const active = useProjectActive();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const tip = useRef<HTMLSpanElement>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [position, setPosition] = useState<CSSProperties>();
-  const visible = hovered || focused;
+  const visible = active && (hovered || focused);
+  useLayoutEffect(() => { if (!active) { setHovered(false); setFocused(false); } }, [active]);
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -40,6 +42,6 @@ export function IconButton({ icon, label, tooltip = label, shortcut, className, 
     onFocus={event => { setFocused(event.currentTarget.matches(':focus-visible')); props.onFocus?.(event); }}
     onBlur={event => { setFocused(false); props.onBlur?.(event); }}>
     <Icon name={icon} />
-  </button>{visible && createPortal(<span ref={tip} id={id} role="tooltip" className="icon-button-tip"
-    style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>{tooltip}{shortcut && ` · ${shortcutLabel(shortcut)}`}</span>, document.body)}</>;
+  </button>{visible && <ProjectPortal><span ref={tip} id={id} role="tooltip" className="icon-button-tip"
+    style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>{tooltip}{shortcut && ` · ${shortcutLabel(shortcut)}`}</span></ProjectPortal>}</>;
 }

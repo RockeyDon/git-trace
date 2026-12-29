@@ -1,4 +1,5 @@
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { emit } from '@tauri-apps/api/event';
 import type { Channel } from '@tauri-apps/api/core';
 import type { History, CommitDetail } from '../../frontend/src/features/history/history';
 import type { Library } from '../../frontend/src/features/project-browser/library';
@@ -8,7 +9,11 @@ import type { TerminalEvent } from '../../frontend/src/features/commands/termina
 import type { IdentityState } from '../../frontend/src/identity/store';
 
 declare global {
-  interface Window { __demoCalls: { command: string; args: Record<string, unknown> }[] }
+  interface Window {
+    __demoCalls: { command: string; args: Record<string, unknown> }[];
+    __demoEmit: (event: string, payload: unknown) => Promise<void>;
+    __demoReleaseIdentity: (() => void) | null;
+  }
 }
 
 // Fixed demo data is scoped to the E2E entry interception and never reaches a local repository.
@@ -68,7 +73,7 @@ const snapshot: Snapshot = {
   ],
 };
 const library: Library = {
-  version: 2, entries: [
+  version: 3, entries: [
     ...['日常工具', '团队项目', '开源项目', '学习与实验'].map((name, column) => ({
       id: `folder-${column}`, kind: 'folder' as const, name, parentId: null, position: { column, row: 0 },
     })),
@@ -104,10 +109,33 @@ if (stress || historySearch) {
   commits.push(...extra);
 }
 window.__demoCalls = [];
+window.__demoEmit = emit;
+window.__demoReleaseIdentity = null;
+type DemoProject = { runtimeId: string; id: string; name: string; path: string };
+type DemoFixture = { snapshot: Snapshot; identity: IdentityState; context: Context; cancelCommit: (() => void) | null };
+const defaultFixture: DemoFixture = { snapshot, identity, context, cancelCommit: null };
+const runtimeFixtures = new Map<string, DemoFixture>();
+let runtimeSequence = 0;
+const projects = new Map<string, DemoProject>();
+function openProject(path: string, name: string, id = name): DemoProject {
+  const existing = [...projects.values()].find(project => project.path === path);
+  if (existing) return existing;
+  const project = { runtimeId: `demo-project-${++runtimeSequence}`, id, name, path };
+  projects.set(project.runtimeId, project);
+  runtimeFixtures.set(project.runtimeId, {
+    snapshot: structuredClone(snapshot), identity: structuredClone(identity),
+    context: { ...structuredClone(context), token: project.runtimeId === 'demo-project-1' ? 'demo-context' : `${project.runtimeId}-context` },
+    cancelCommit: null,
+  });
+  return project;
+}
+const initialProject = query.get('view') === 'library' ? null : openProject(repository, 'GitTrace', 'gittrace');
+const closeRequests = new Map<string, string[]>();
+let closeSequence = 0;
+let terminalSequence = 0;
 let snapshotRevision = 0;
-let cancelCommit: (() => void) | null = null;
 const pause = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds));
-function updateStage(ids: string[], staged: boolean) {
+function updateStage(snapshot: Snapshot, ids: string[], staged: boolean) {
   snapshot.entries = snapshot.entries.map(entry => ids.includes(entry.id) ? { ...entry, group: staged ? 'staged' : 'unstaged' } : entry);
   snapshot.snapshotId = `demo-status-${++snapshotRevision}`;
   return structuredClone(snapshot);
@@ -117,13 +145,39 @@ mockWindows('main');
 mockIPC((command, payload = {}) => {
   const args = payload as Record<string, unknown>;
   window.__demoCalls.push({ command, args: JSON.parse(JSON.stringify(args)) as Record<string, unknown> });
+  const fixture = typeof args.runtimeId === 'string' ? runtimeFixtures.get(args.runtimeId) : defaultFixture;
+  if (!fixture) throw new Error('Unknown demo project runtime');
+  const { snapshot, identity, context } = fixture;
   switch (command) {
-    case 'window_context': return query.get('view') === 'library' ? { kind: 'browser' }
-      : { kind: 'project', id: 'gittrace', name: 'GitTrace', path: repository };
+    case 'session_load': return { projects: initialProject ? [initialProject] : [], active: initialProject?.runtimeId ?? 'library' };
+    case 'project_activate': return;
     case 'theme_load': return { version: 1, mode };
     case 'theme_save': mode = (args.config as { mode: string }).mode; return args.config;
     case 'library_load': return structuredClone(library);
-    case 'project_open': return;
+    case 'project_open': {
+      const entry = library.entries.find(entry => entry.kind === 'project' && entry.id === args.id);
+      if (!entry || entry.kind !== 'project' || !entry.path) throw new Error('Unknown demo project');
+      const project = openProject(entry.path, entry.name, entry.id);
+      return emit('project-opened', project).then(() => structuredClone(project));
+    }
+    case 'project_reopen': return structuredClone(openProject(String(args.path), String(args.name)));
+    case 'project_close_prepare':
+    case 'application_exit_prepare': {
+      const runtimeIds = command === 'application_exit_prepare' ? [...projects.keys()] : args.runtimeIds as string[];
+      if (runtimeIds.some(runtimeId => !projects.has(runtimeId))) throw new Error('Unknown demo project runtime');
+      const token = `demo-close-${++closeSequence}`;
+      closeRequests.set(token, runtimeIds);
+      return { token, terminalBusy: [] };
+    }
+    case 'project_close_commit':
+    case 'application_exit_commit': {
+      const runtimeIds = closeRequests.get(String(args.token));
+      if (!runtimeIds) throw new Error('Unknown demo close request');
+      runtimeIds.forEach(runtimeId => { projects.delete(runtimeId); runtimeFixtures.delete(runtimeId); });
+      closeRequests.delete(String(args.token));
+      return;
+    }
+    case 'project_close_cancel': closeRequests.delete(String(args.token)); return;
     case 'library_move': {
       const entry = library.entries.find(entry => entry.id === args.id);
       if (!entry) throw new Error('Unknown demo library entry');
@@ -168,11 +222,17 @@ mockIPC((command, payload = {}) => {
         identity.revision = 'demo-2';
         return structuredClone(identity);
       };
-      return scenario === 'identity-slow' ? pause(800).then(create) : create();
+      return scenario === 'identity-slow' ? new Promise(resolve => {
+        window.__demoReleaseIdentity = () => { window.__demoReleaseIdentity = null; resolve(create()); };
+      }) : create();
     }
     case 'operation_context': return context;
     case 'repository_state': return { signature: 'demo-stable' };
-    case 'load_repository_info': return { name: 'GitTrace', path: repository };
+    case 'load_repository_info': {
+      const project = projects.get(String(args.runtimeId));
+      if (!project) throw new Error('Unknown demo project runtime');
+      return { name: project.name, path: project.path };
+    }
     case 'load_local_branches': return { currentBranch: 'main', detached: false,
       branches: refs.filter(ref => ref.kind === 'branch').map(ref => ({ ...ref, name: ref.name.replace('refs/heads/', '') })) };
     case 'load_remote_branches': return refs.filter(ref => ref.kind === 'remote').map(ref => ({ ...ref, name: ref.name.replace('refs/remotes/', '') }));
@@ -182,11 +242,12 @@ mockIPC((command, payload = {}) => {
       id: `stash@{${index}}`, name: `保留说明 ${index}`, branch: 'main', oid: oid(index + 20),
     })) : [];
     case 'load_history': {
-      if (!stress && !historySearch) return history;
+      const repository = projects.get(String(args.runtimeId))?.path ?? history.repository;
+      if (!stress && !historySearch) return { ...history, repository };
       const cursor = args.cursor as History['cursor'] | null;
       const offset = cursor?.offset ?? 0;
       const next = offset + 30;
-      return { ...history, commits: commits.slice(offset, next), cursor: { ...history.cursor, offset },
+      return { ...history, repository, commits: commits.slice(offset, next), cursor: { ...history.cursor, offset },
         nextCursor: next < commits.length ? { ...history.cursor, offset: next } : null };
     }
     case 'search_history': {
@@ -218,13 +279,15 @@ mockIPC((command, payload = {}) => {
     case 'load_file_status': return query.has('slowStatus')
       ? new Promise(resolve => setTimeout(() => resolve(structuredClone(snapshot)), 300)) : structuredClone(snapshot);
     case 'set_file_staged': return scenario === 'status-busy'
-      ? pause(600).then(() => updateStage([String(args.entryId)], args.staged === true)) : updateStage([String(args.entryId)], args.staged === true);
-    case 'set_file_group_staged': return updateStage(snapshot.entries.filter(entry => entry.group === args.group).map(entry => entry.id), args.staged === true);
+      ? pause(600).then(() => updateStage(snapshot, [String(args.entryId)], args.staged === true))
+      : updateStage(snapshot, [String(args.entryId)], args.staged === true);
+    case 'set_file_group_staged':
+      return updateStage(snapshot, snapshot.entries.filter(entry => entry.group === args.group).map(entry => entry.id), args.staged === true);
     case 'execute_operation': {
       const request = args.request as { kind: string };
       if (request.kind !== 'commit') throw new Error(`Unexpected demo operation: ${request.kind}`);
       if (scenario === 'commit-slow') return new Promise(resolve => {
-        cancelCommit = () => { cancelCommit = null; resolve({ success: false, message: '演示提交已取消', context, changed: false }); };
+        fixture.cancelCommit = () => { fixture.cancelCommit = null; resolve({ success: false, message: '演示提交已取消', context, changed: false }); };
       });
       if (scenario === 'commit-failure') return { success: false, message: '演示提交失败', context, changed: false };
       if (scenario === 'commit-uncertain') return { success: false, message: '演示提交结果未确认', context, changed: false, commitOutcomeUncertain: true };
@@ -232,22 +295,23 @@ mockIPC((command, payload = {}) => {
       return { success: true, message: '演示提交成功', context, changed: true, commitOid: oid(200) };
     }
     case 'cancel_operation': {
-      if (args.token !== 'demo-context') throw new Error('Unknown demo cancellation token');
-      if (!cancelCommit) return false;
-      cancelCommit();
+      if (args.token !== context.token) throw new Error('Unknown demo cancellation token');
+      if (!fixture.cancelCommit) return false;
+      fixture.cancelCommit();
       return true;
     }
     case 'list_shells': return { defaultId: 'zsh', shells: [{ id: 'zsh', name: 'zsh', path: '/bin/zsh' }] };
     case 'open_terminal': {
       const channel = args.onEvent as Channel<TerminalEvent>;
+      const sessionId = `demo-terminal-${++terminalSequence}`;
       const output = [
         '\u001b[32m~/Projects/gittrace\u001b[0m  \u001b[36mmain\u001b[0m', '$ git status --short',
         'M  src/identity/identity-badge.tsx', 'M  src/identity/provider.tsx', 'M  src/styles/identity.css', ' M README.md', '?? tests/identity.test.ts', '',
         '$ git diff --stat', ' README.md | 12 +++++++++---', ' 1 file changed, 9 insertions(+), 3 deletions(-)', '',
         '\u001b[32m~/Projects/gittrace\u001b[0m  \u001b[36mmain\u001b[0m', '$ ',
       ].join('\r\n');
-      channel.onmessage({ type: 'output', sessionId: 'demo-terminal', data: [...new TextEncoder().encode(output)], sequence: 0 });
-      return { sessionId: 'demo-terminal' };
+      channel.onmessage({ type: 'output', sessionId, data: [...new TextEncoder().encode(output)], sequence: 0 });
+      return { sessionId };
     }
     case 'resize_terminal':
     case 'acknowledge_terminal':

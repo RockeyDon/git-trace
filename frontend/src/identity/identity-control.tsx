@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive, useProjectScope } from '../shared/project-scope';
 import { Icon } from '../shared/icons';
 import { listenOutsideInteraction } from '../shared/outside-interaction';
 import { submitFormWithKeyboard } from '../shared/form-keyboard';
@@ -14,6 +14,11 @@ import { focusAdjacentAfter } from '../shared/keyboard-focus';
 const statusLabels = { confirmed: '已确认', unconfirmed: '待确认', conflict: '配置冲突', missing: '未配置' };
 
 export function IdentityControl({ composer = false }: { composer?: boolean }) {
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const project = useProjectScope();
+  useLayoutEffect(() => { if (!active) setOpen(false); }, [active]);
   const identity = useIdentity();
   const theme = useTheme();
   const { state, loading, busy, error } = identity;
@@ -32,7 +37,7 @@ export function IdentityControl({ composer = false }: { composer?: boolean }) {
   const id = useId();
   const [position, setPosition] = useState({ left: 0, bottom: 0, width: 420 });
   const unavailable = busy || loading;
-  const close = (restore = false) => { if (busy) return; setOpen(false); if (restore) trigger.current?.focus(); };
+  const close = (restore = false) => { if (busy) return; setOpen(false); if (restore && activeRef.current) trigger.current?.focus(); };
   const actual = state?.effective;
   const label = actual ? `${actual.name || '未配置名称'} <${actual.email || '未配置邮箱'}>` : '未配置名称 <未配置邮箱>';
   const status = error ? '读取失败' : state ? statusLabels[state.status] : '读取中…';
@@ -40,16 +45,17 @@ export function IdentityControl({ composer = false }: { composer?: boolean }) {
   const avatarColor = (theme.resolved === 'dark' ? darkAvatarColor : lightAvatarColor)(actual?.name ?? '');
   const reminder = error ? '读取失败' : busy ? '处理中…' : loading ? '读取中…' : state?.status === 'confirmed' ? null : status;
   useEffect(() => {
-    const reveal = () => { setOpen(true); setView('menu'); void identity.load(); };
+    const reveal = (event: Event) => {
+      if (!active || (event as CustomEvent<{ runtimeId?: string }>).detail?.runtimeId !== project?.runtimeId) return; setOpen(true); setView('menu'); void identity.load(); };
     window.addEventListener('identity-reveal', reveal);
     return () => window.removeEventListener('identity-reveal', reveal);
-  }, [identity.load]);
+  }, [active, identity.load, project?.runtimeId]);
   useEffect(() => {
-    if (!open) return;
+    if (!active || !open) return;
     return listenOutsideInteraction(() => [root.current, popup.current].filter((element): element is HTMLDivElement => !!element), () => close());
-  }, [open, busy]);
+  }, [active, open, busy]);
   useLayoutEffect(() => {
-    if (!open || !composer) return;
+    if (!active || !open || !composer) return;
     const place = () => {
       const bounds = root.current?.getBoundingClientRect();
       if (!bounds) return;
@@ -61,9 +67,9 @@ export function IdentityControl({ composer = false }: { composer?: boolean }) {
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [composer, open]);
+  }, [active, composer, open]);
   useEffect(() => {
-    if (!open) return;
+    if (!active || !open) return;
     const panel = popup.current;
     const management = Array.from(panel?.querySelectorAll<HTMLElement>('[data-identity-delete]') ?? []);
     const target = view === 'menu' && loading ? panel : deleting ? panel?.querySelector<HTMLElement>('[data-delete-cancel]')
@@ -74,20 +80,20 @@ export function IdentityControl({ composer = false }: { composer?: boolean }) {
         ?? panel?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')
         ?? panel?.querySelector<HTMLElement>('button:not(:disabled)');
     target?.focus();
-  }, [open, view, deleteConfirmation?.id]);
+  }, [active, open, view, deleteConfirmation?.id]);
   useEffect(() => {
     if (!deleteConfirmation || busy || !state || deleteConfirmation.revision === state.revision) return;
     setDeleteConfirmation(null);
     setValidation('身份关联已变化，请重新确认删除。');
   }, [deleteConfirmation, busy, state]);
   useEffect(() => {
-    if (!open || loading || view !== 'menu') return;
-    const active = document.activeElement;
-    if (popup.current?.contains(active) && active?.getAttribute('role')?.startsWith('menuitem')
-      && active.getAttribute('aria-disabled') !== 'true') return;
+    if (!active || !open || loading || view !== 'menu') return;
+    const focused = document.activeElement;
+    if (popup.current?.contains(focused) && focused?.getAttribute('role')?.startsWith('menuitem')
+      && focused.getAttribute('aria-disabled') !== 'true') return;
     const selected = popup.current?.querySelector<HTMLElement>('[aria-checked="true"]:not([aria-disabled="true"])');
     (selected ?? popup.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'))?.focus();
-  }, [open, loading, state?.revision, view]);
+  }, [active, open, loading, state?.revision, view]);
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey && event.key !== 'Tab') return;
     if (event.key === 'Escape') {
@@ -214,6 +220,6 @@ export function IdentityControl({ composer = false }: { composer?: boolean }) {
         <span className="identity-status">{busy ? '处理中…' : loading ? '读取中…' : status}</span></>}
       {!composer && <Icon name="chevronDown" />}
     </button>
-    {open && (composer ? createPortal(content, document.body) : content)}
+    {open && (composer ? <ProjectPortal>{content}</ProjectPortal> : content)}
   </div>;
 }

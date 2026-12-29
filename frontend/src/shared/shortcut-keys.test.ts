@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { chordAria, chordLabel, focusIdentity, matchesChord, orderShortcutCandidates, shortcutDefinitions, shortcutScope, shortcutWindow } from './shortcut-keys';
+import { chordAria, chordLabel, focusIdentity, isShortcutOwnerActive, matchesChord, orderShortcutCandidates,
+  shortcutAllowedInOverlay, shortcutDefinitions, shortcutScope, shortcutWindow } from './shortcut-keys';
 import type { KeyInput, ShortcutCandidate } from './shortcut-keys';
 
 const key = (overrides: Partial<KeyInput> = {}): KeyInput => ({ key: 'Enter', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, ...overrides });
@@ -22,6 +23,22 @@ describe('exact keyboard chords', () => {
   it('recognizes shifted number keys by their digit code', () => {
     expect(matchesChord(key({ key: '!', code: 'Digit1', shiftKey: true }), shortcutDefinitions['panel.sidebar'].chord)).toBe(true);
     expect(matchesChord(key({ key: '!', code: 'Digit1', shiftKey: true }), shortcutDefinitions['panel.toggleSidebar'].chord)).toBe(false);
+  });
+
+  it.each([
+    ['app.tabsPrevious', '{', 'BracketLeft'], ['app.tabsNext', '}', 'BracketRight'],
+  ] as const)('recognizes shifted bracket keys by physical code for %s', (id, character, code) => {
+    const chord = shortcutDefinitions[id].chord;
+    expect(matchesChord(key({ key: character, code, shiftKey: true }), chord)).toBe(true);
+    expect(matchesChord(key({ key: character, code, shiftKey: false }), chord)).toBe(false);
+    expect(matchesChord(key({ key: character, code, shiftKey: true, altKey: true }), chord)).toBe(false);
+    expect(matchesChord(key({ key: character, code: 'Backslash', shiftKey: true }), chord)).toBe(false);
+  });
+
+  it('assigns close and reopen tab chords without replacing panel keys', () => {
+    expect(chordAria(shortcutDefinitions['app.tabsClose'].chord)).toBe('Meta+w');
+    expect(chordAria(shortcutDefinitions['app.tabsReopen'].chord)).toBe('Shift+Meta+t');
+    expect(chordAria(shortcutDefinitions['panel.toggleSidebar'].chord)).toBe('Meta+1');
   });
 
   it.each([
@@ -65,8 +82,41 @@ describe('shortcut ownership and help scope', () => {
     expect(orderShortcutCandidates([entry('disabled', 'region', { enabled: false }), entry('enabled', 'region')])[0].id).toBe('enabled');
   });
 
-  it('includes the native window action and separates library and repository help', () => {
-    expect(shortcutDefinitions['app.projectBrowser'].documentOnly).toBe(true);
+  it('removes background project registrations before conflict detection and dispatch', () => {
+    const foreground = entry('foreground', 'application', { projectOwner: { runtimeId: 'a', active: true } });
+    const background = entry('background', 'application', { projectOwner: { runtimeId: 'b', active: false }, priority: 99 });
+    expect(orderShortcutCandidates([background, foreground])).toEqual([foreground]);
+    expect(orderShortcutCandidates([background])).toEqual([]);
+    expect(orderShortcutCandidates([{ ...background, enabled: false }])).toEqual([]);
+  });
+
+  it('keeps global owners available and restricts project owners to the configured active entry', () => {
+    expect(isShortcutOwnerActive(null, 'a')).toBe(true);
+    expect(isShortcutOwnerActive(undefined, null)).toBe(true);
+    expect(isShortcutOwnerActive({ runtimeId: 'a', active: true }, 'a')).toBe(true);
+    expect(isShortcutOwnerActive({ runtimeId: 'a', active: true }, 'b')).toBe(false);
+    expect(isShortcutOwnerActive({ runtimeId: 'a', active: true }, null)).toBe(false);
+    expect(isShortcutOwnerActive({ runtimeId: 'a', active: false }, 'a')).toBe(false);
+  });
+
+  it.each(['app.tabsPrevious', 'app.tabsNext', 'app.tabsClose', 'app.tabsReopen', 'app.projectBrowser'] as const)(
+    'allows %s in editors, terminals and operation progress while giving confirmation modals priority', id => {
+      expect(shortcutDefinitions[id].allowInInput).toBe(true);
+      expect(shortcutDefinitions[id].terminal).toBe(true);
+      expect(shortcutAllowedInOverlay(id, null)).toBe(true);
+      expect(shortcutAllowedInOverlay(id, 'operation')).toBe(true);
+      expect(shortcutAllowedInOverlay(id, 'modal')).toBe(false);
+    },
+  );
+
+  it('blocks project actions behind an operation overlay while retaining help', () => {
+    expect(shortcutAllowedInOverlay('repository.push', 'operation')).toBe(false);
+    expect(shortcutAllowedInOverlay('panel.toggleSidebar', 'operation')).toBe(false);
+    expect(shortcutAllowedInOverlay('app.help', 'modal')).toBe(true);
+  });
+
+  it('includes the library tab action and separates library and repository help', () => {
+    expect(shortcutDefinitions['app.projectBrowser'].label).toBe('切到项目库');
     expect(chordAria(shortcutDefinitions['app.projectBrowser'].chord)).toBe('Shift+Meta+o');
     expect(shortcutWindow('library.cut')).toBe('library');
     expect(shortcutWindow('repository.push')).toBe('project');

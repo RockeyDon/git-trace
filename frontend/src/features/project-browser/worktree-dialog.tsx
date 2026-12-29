@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from '../../shared/project-scope';
+import { useWorktreeClose } from '../../shared/worktree-close';
 import { invoke } from '@tauri-apps/api/core';
 import { listenOutsideInteraction } from '../../shared/outside-interaction';
 import { submitFormWithKeyboard } from '../../shared/form-keyboard';
@@ -21,6 +22,8 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
   state: WorktreeDialogState; onClose: () => void; onCommit: (library: Library, entryId?: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const projectActive = useProjectActive();
+  const closeWorktree = useWorktreeClose();
   const form = useRef<HTMLFormElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const branchInput = useRef<HTMLInputElement>(null);
@@ -57,15 +60,16 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
 
   useLayoutEffect(() => {
     const element = dialog.current!;
+    if (!projectActive) { element.close(); return; }
     element.showModal();
     if (removing) cancel.current?.focus();
     return () => element.close();
-  }, [removing]);
+  }, [projectActive, removing]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    if (removing || busy) return;
+    if (!projectActive || removing || busy) return;
     return listenOutsideInteraction(() => form.current ? [form.current] : [], onClose);
-  }, [busy, onClose, removing]);
+  }, [projectActive, busy, onClose, removing]);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -92,19 +96,19 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
     return () => { active = false; };
   }, [removing, reload, state.entry.id]);
   useLayoutEffect(() => {
-    if (loading || removing || !context) return;
+    if (!projectActive || loading || removing || !context) return;
     if (!userNavigated.current && (document.activeElement === cancel.current || document.activeElement === dialog.current || document.activeElement === document.body)) {
       branchInput.current?.focus({ preventScroll: true });
     }
-  }, [context, loading, removing]);
+  }, [projectActive, context, loading, removing]);
   useLayoutEffect(() => {
-    if (!busy && restoreBrowseFocus.current) {
+    if (projectActive && !busy && restoreBrowseFocus.current) {
       restoreBrowseFocus.current = false;
       browse.current?.focus({ preventScroll: true });
     }
-  }, [busy]);
+  }, [projectActive, busy]);
   useLayoutEffect(() => {
-    if (!focusBranchMode.current) return;
+    if (!projectActive || !focusBranchMode.current) return;
     focusBranchMode.current = false;
     const target = branchMode === 'new' ? branchInput.current : form.current?.querySelector<HTMLElement>('[role="combobox"]');
     target?.focus({ preventScroll: true });
@@ -150,8 +154,11 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
     submitting.current = true; setBusy(true); setError(null);
     try {
       if (removing && removal) {
-        const result = await removeWorktree(state.entry.id, removal.token);
-        if (mounted.current) onCommit(result);
+        const closed = await closeWorktree(removal.path, async closeToken => {
+          const result = await removeWorktree(state.entry.id, removal.token, closeToken);
+          if (mounted.current) onCommit(result);
+        });
+        if (!closed) return;
       } else if (!removing && context) {
         const result = await createWorktree({ id: state.entry.id, name, path, branchMode, branch, startPoint });
         if (mounted.current) onCommit(result.library, result.entryId);
@@ -180,7 +187,7 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
     { label: '已暂存', value: removal.status.stagedChanges }, { label: '未暂存', value: removal.status.unstagedChanges },
     { label: '未跟踪', value: removal.status.untrackedFiles }, { label: '已忽略', value: removal.status.ignoredFiles },
   ].filter(item => item.value > 0) : [];
-  return createPortal(<dialog ref={dialog} className="operation-dialog library-dialog worktree-dialog" aria-labelledby={titleId}
+  return <ProjectPortal><dialog ref={dialog} className="operation-dialog library-dialog worktree-dialog" data-keyboard-tab-switch="true" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form ref={form} className="operation-dialog-content" aria-busy={busy || loading}
       onFocusCapture={event => {
@@ -235,5 +242,5 @@ export function WorktreeDialog({ state, onClose, onCommit }: {
           {picking ? title : busy ? removing ? '正在删除…' : '正在创建…' : title}</button>
       </footer>
     </form>
-  </dialog>, document.body);
+  </dialog></ProjectPortal>;
 }

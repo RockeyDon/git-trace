@@ -10,13 +10,13 @@ export type Resource<T> = { data: T | null; loading: boolean; error: string | nu
 type SectionState<K extends Section> = Resource<SectionData[K]> & { expanded: boolean };
 export type SidebarState = { info: Resource<RepositoryInfo>; sections: { [K in Section]: SectionState<K> } };
 export type SidebarApi = { info(): Promise<RepositoryInfo> } & { [K in Section]: () => Promise<SectionData[K]> };
-const defaultApi: SidebarApi = {
-  info: () => invoke('load_repository_info'),
-  local: () => invoke('load_local_branches'),
-  remote: () => invoke('load_remote_branches'),
-  tags: () => invoke('load_tags'),
-  stashes: () => invoke('load_stashes'),
-};
+export const createSidebarApi = (runtimeId?: string): SidebarApi => ({
+  info: () => invoke('load_repository_info', { runtimeId }),
+  local: () => invoke('load_local_branches', { runtimeId }),
+  remote: () => invoke('load_remote_branches', { runtimeId }),
+  tags: () => invoke('load_tags', { runtimeId }),
+  stashes: () => invoke('load_stashes', { runtimeId }),
+});
 const empty = () => ({ data: null, loading: false, error: null });
 const section = () => ({ ...empty(), expanded: false });
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -35,7 +35,7 @@ function validate(kind: Section | 'info', data: unknown) {
   if (!valid) throw new Error('仓库数据格式不符合约定');
 }
 
-export function createSidebarStore(api: SidebarApi = defaultApi, timeoutMs = 5000) {
+export function createSidebarStore(api: SidebarApi = createSidebarApi(), timeoutMs = 5000) {
   let state: SidebarState = { info: empty(), sections: { local: section(), remote: section(), tags: section(), stashes: section() } };
   const listeners = new Set<() => void>();
   const generations = { info: 0, local: 0, remote: 0, tags: 0, stashes: 0 };

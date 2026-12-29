@@ -9,6 +9,7 @@ import { hasTerminalDrag, readTerminalDrag, quoteTerminalText } from '../../shar
 import { ShellPicker } from './shell-picker';
 import { createTerminalSession, errorMessage, type Shell, type ShellList, type TerminalEvent, type TerminalState } from './terminal-session';
 import './command-panel.css';
+import { useProjectActive, useProjectScope } from '../../shared/project-scope';
 import { useTheme } from '../../theme/runtime';
 
 const ansiColors = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
@@ -25,7 +26,7 @@ function terminalTheme(host: HTMLElement): ITheme {
   return theme;
 }
 
-function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => void, onInputFull: () => void) {
+function createRuntime(runtimeId: string | undefined, host: HTMLDivElement, onState: (state: TerminalState) => void, onInputFull: () => void) {
   const styles = getComputedStyle(host);
   const terminal = new Terminal({
     fontFamily: styles.getPropertyValue('--font-mono').trim(), fontSize: Number.parseFloat(styles.fontSize),
@@ -37,11 +38,11 @@ function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => 
 
   let finishWrite: (() => void) | undefined;
   const session = createTerminalSession({
-    open: (shellId, { cols, rows }, onEvent) => invoke('open_terminal', { shellId, cols, rows, onEvent: new Channel<TerminalEvent>(onEvent) }),
-    close: sessionId => invoke('close_terminal', { sessionId }),
-    resize: (sessionId, { cols, rows }) => invoke('resize_terminal', { sessionId, cols, rows }),
-    write: (sessionId, data) => invoke('write_terminal', { sessionId, data }),
-    acknowledge: (sessionId, sequence) => invoke('acknowledge_terminal', { sessionId, sequence }),
+    open: (shellId, { cols, rows }, onEvent) => invoke('open_terminal', { runtimeId, shellId, cols, rows, onEvent: new Channel<TerminalEvent>(onEvent) }),
+    close: sessionId => invoke('close_terminal', { runtimeId, sessionId }),
+    resize: (sessionId, { cols, rows }) => invoke('resize_terminal', { runtimeId, sessionId, cols, rows }),
+    write: (sessionId, data) => invoke('write_terminal', { runtimeId, sessionId, data }),
+    acknowledge: (sessionId, sequence) => invoke('acknowledge_terminal', { runtimeId, sessionId, sequence }),
   }, {
     write: data => new Promise(resolve => {
       const finish = () => { finishWrite = undefined; resolve(); };
@@ -70,6 +71,7 @@ function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => 
     terminal,
     attemptedScan: false,
     scanning: false,
+    deferredShell: undefined as string | undefined,
     fit() { if (host.clientWidth > 0 && host.clientHeight > 0) fit.fit(); },
     dispose() {
       session.dispose();
@@ -80,11 +82,15 @@ function createRuntime(host: HTMLDivElement, onState: (state: TerminalState) => 
 }
 
 export function CommandPanel({ open }: { open: boolean }) {
+  const active = useProjectActive();
+  const project = useProjectScope();
   const { resolved } = useTheme();
   const headingId = useId();
   const host = useRef<HTMLDivElement>(null);
   const runtime = useRef<ReturnType<typeof createRuntime>>(null);
   const selection = useRef<Shell | undefined>(undefined);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const [selected, setSelected] = useState<Shell>();
   const [shells, setShells] = useState<Shell[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -100,7 +106,7 @@ export function CommandPanel({ open }: { open: boolean }) {
     setScanning(true);
     setScanError(undefined);
     try {
-      const catalog = await invoke<ShellList>('list_shells');
+      const catalog = await invoke<ShellList>('list_shells', { runtimeId: project?.runtimeId });
       if (runtime.current !== current) return;
       const initial = catalog.shells.find(shell => shell.id === catalog.defaultId);
       if (!initial) throw new Error('扫描结果缺少默认 Shell');
@@ -108,7 +114,8 @@ export function CommandPanel({ open }: { open: boolean }) {
       if (!selection.current) {
         selection.current = initial;
         setSelected(initial);
-        current.session.start(initial.id);
+        if (activeRef.current) current.session.start(initial.id);
+        else current.deferredShell = initial.id;
       } else {
         const updated = catalog.shells.find(shell => shell.id === selection.current?.id);
         if (updated) {
@@ -122,7 +129,7 @@ export function CommandPanel({ open }: { open: boolean }) {
       current.scanning = false;
       if (runtime.current === current) setScanning(false);
     }
-  }, []);
+  }, [project?.runtimeId]);
 
   useLayoutEffect(() => () => {
     runtime.current?.dispose();
@@ -136,15 +143,19 @@ export function CommandPanel({ open }: { open: boolean }) {
 
   useLayoutEffect(() => {
     const element = host.current;
-    if (!open || !element) return;
-    const current = runtime.current ??= createRuntime(element, setState, () => setInputFull(true));
+    if (!active || !open || !element) return;
+    const current = runtime.current ??= createRuntime(project?.runtimeId, element, setState, () => setInputFull(true));
     current.fit();
     current.terminal.focus();
     if (!current.attemptedScan) void scan();
+    else if (current.deferredShell) {
+      current.session.start(current.deferredShell);
+      current.deferredShell = undefined;
+    }
     const observer = new ResizeObserver(current.fit);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [open, scan]);
+  }, [active, open, scan, project?.runtimeId]);
 
   const start = (shell: Shell) => {
     const current = runtime.current;
@@ -152,7 +163,7 @@ export function CommandPanel({ open }: { open: boolean }) {
     selection.current = shell;
     setSelected(shell);
     setInputFull(false);
-    current.terminal.focus();
+    if (active) current.terminal.focus();
     current.session.start(shell.id);
   };
 
@@ -164,15 +175,15 @@ export function CommandPanel({ open }: { open: boolean }) {
 
   return <section className="command-panel" aria-labelledby={headingId}>
     <PanelHeader id={headingId} label="命令" icon="terminal" primary>
-      <ShellPicker visible={open} selected={selected} scanning={scanning} shells={shells} error={scanError} onScan={scan} onSelect={start} />
+      <ShellPicker visible={open && active} selected={selected} scanning={scanning} shells={shells} error={scanError} onScan={scan} onSelect={start} />
     </PanelHeader>
     <div className="command-terminal" onDragOverCapture={event => {
-      if (!open || !hasTerminalDrag(event.dataTransfer)) return;
+      if (!active || !open || !hasTerminalDrag(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = 'copy';
     }} onDropCapture={event => {
-      if (!open || !hasTerminalDrag(event.dataTransfer)) return;
+      if (!active || !open || !hasTerminalDrag(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
       const text = readTerminalDrag(event.dataTransfer);

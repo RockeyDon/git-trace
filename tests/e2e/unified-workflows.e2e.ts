@@ -269,7 +269,8 @@ test('四组引用搜索覆盖屏外对象并区分浏览选择和当前分支',
     await section.getByRole('button', { name: `搜索${label}`, exact: true }).click();
     const search = page.getByRole('searchbox', { name: `搜索${label}`, exact: true });
     await expect(search).toBeFocused();
-    await page.keyboard.type(needle);
+    await search.fill(needle);
+    await expect(section.getByText('1 项', { exact: true })).toBeVisible();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');
     const selected = section.locator('[aria-selected="true"]');
@@ -289,7 +290,7 @@ test('主题菜单 Tab 离开即关闭，应用快捷键继续有效', async ({ 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('menu', { name: '主题模式', exact: true })).toHaveCount(0);
   await page.keyboard.press('Meta+2');
-  await expect(page.locator('#dock-file-status')).toHaveAttribute('data-closed', 'false');
+  await expect(page.locator('.project-view:not([hidden]) [id$="dock-file-status"]')).toHaveAttribute('data-closed', 'false');
 });
 
 test('快捷键帮助无关闭按钮，拖选文字到域外保留弹窗，普通点外关闭', async ({ page }) => {
@@ -397,9 +398,11 @@ test('身份保存执行中 Escape 和点外保持执行上下文直到完成', 
   await dialog.getByRole('textbox', { name: '邮箱', exact: true }).fill('new@example.com');
   await page.keyboard.press('Meta+Enter');
   await expect.poll(async () => (await calls(page, 'identity_create')).length).toBe(1);
+  await expect(dialog.getByRole('textbox', { name: '名称', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
-  await page.mouse.click(10, 10);
+  await page.mouse.click(10, 850);
   await expect(dialog).toBeVisible();
+  await page.evaluate(() => window.__demoReleaseIdentity?.());
   await expect.poll(async () => (await calls(page, 'identity_select')).length).toBe(1);
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: '切换身份', exact: true })).toBeFocused();

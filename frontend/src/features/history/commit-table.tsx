@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { useElementSize } from '../../shared/element-size';
+import { useProjectActive } from '../../shared/project-scope';
 import { ResizeHandle } from '../../shared/resize-handle';
 import { setTerminalDrag } from '../../shared/terminal-drag';
 import { withinFloatingBoundary } from '../../shared/outside-interaction';
@@ -49,6 +50,8 @@ function GraphCell({ row, width }: { row: GraphRow; width: number }) {
 export function CommitTable({ repo, store, state, open, searchMarks }: {
   repo: History; store: HistoryStore; state: HistorySnapshot; open: boolean; searchMarks?: HistorySearchMarks | null;
 }) {
+  const active = useProjectActive();
+  const rowPrefix = useId();
   const ops = useRepositoryOperations();
   const { pages, rowCount, selectedIndex, nextPage, oid: selected } = state;
   const refs = useMemo(() => {
@@ -61,7 +64,7 @@ export function CommitTable({ repo, store, state, open, searchMarks }: {
     return byOid;
   }, [repo.refs]);
   const searchOids = useMemo(() => new Set(searchMarks?.oids), [searchMarks]);
-  const [viewport, viewSize] = useElementSize();
+  const [viewport, viewSize] = useElementSize(active && open);
   const [scrollTop, setScrollTop] = useState(0);
   const [focusedRow, setFocusedRow] = useState<{ index: number; commit: CommitEntry; graph: GraphRow; cursor: HistoryCursor } | null>(null);
   const [customWidths, setCustomWidths] = useState<number[] | null>(null);
@@ -93,26 +96,27 @@ export function CommitTable({ repo, store, state, open, searchMarks }: {
   }), [store, viewport]);
 
   useEffect(() => {
+    if (!active || !open) return;
     const top = viewport.current?.scrollTop ?? scrollTop;
     const height = viewport.current?.clientHeight ?? viewSize.height;
     const actualFirst = Math.max(0, Math.floor(top / graphRowHeight));
     const actualLast = Math.min(rowCount, Math.ceil((top + height) / graphRowHeight));
     store.visibleRange(actualFirst, actualLast);
     if (open && nextPage.kind !== 'error') void store.ensureRange(Math.max(0, actualFirst - overscan), Math.min(rowCount, actualLast + overscan));
-  }, [scrollTop, viewSize.height, rowCount, pages, nextPage.kind, store, viewport, open]);
+  }, [active, scrollTop, viewSize.height, rowCount, pages, nextPage.kind, store, viewport, open]);
 
   useLayoutEffect(() => {
     const panel = viewport.current;
-    if (!open || !panel?.clientHeight || selectedIndex < 0) return;
+    if (!active || !open || !panel?.clientHeight || selectedIndex < 0) return;
     const start = selectedIndex * graphRowHeight;
     const end = start + graphRowHeight * 2;
     if (start < panel.scrollTop) panel.scrollTop = start;
     else if (end > panel.scrollTop + panel.clientHeight) panel.scrollTop = end - panel.clientHeight;
     setScrollTop(panel.scrollTop);
-  }, [selectedIndex, state.selectionVersion, viewport, open, viewSize.height]);
+  }, [active, selectedIndex, state.selectionVersion, viewport, open, viewSize.height]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (!active || event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
     if (event.key === 'Tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
       || event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault(); focusHistoryPart(viewport.current, 'files'); return;
@@ -123,7 +127,7 @@ export function CommitTable({ repo, store, state, open, searchMarks }: {
       const commit = selectedCommit();
       if (commit) {
         event.preventDefault();
-        const anchor = document.getElementById(`commit-row-${store.getSnapshot().selectedIndex}`) ?? event.currentTarget;
+        const anchor = viewport.current?.querySelector<HTMLElement>(`[data-commit-index="${store.getSnapshot().selectedIndex}"]`) ?? event.currentTarget;
         ops.showMenuAt(anchor, { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents });
       }
       return;
@@ -142,7 +146,7 @@ export function CommitTable({ repo, store, state, open, searchMarks }: {
     void store.selectIndex(index);
   }
 
-  return <div ref={viewport} className="history-scroll" data-keyboard-scope="history" tabIndex={0} role="grid" aria-labelledby="history-heading" onKeyDown={move}
+  return <div ref={viewport} className="history-scroll" data-keyboard-scope="history" tabIndex={0} role="grid" aria-label="提交历史" onKeyDown={move}
     onContextMenu={event => {
       if (event.target !== event.currentTarget) return;
       const commit = selectedCommit();
@@ -170,7 +174,7 @@ export function CommitTable({ repo, store, state, open, searchMarks }: {
       if (panel.scrollTop > 0 && nextPage.kind === 'idle' && repo.nextCursor
         && panel.scrollHeight - panel.clientHeight - panel.scrollTop <= graphRowHeight * 3) void store.loadNextPage();
     }}
-    aria-activedescendant={selectedIndex >= first && selectedIndex < last ? `commit-row-${selectedIndex}` : undefined}
+    aria-activedescendant={selectedIndex >= first && selectedIndex < last ? `${rowPrefix}-commit-row-${selectedIndex}` : undefined}
     aria-colcount={columns.length} aria-rowcount={repo.nextCursor ? -1 : rowCount + 1}
     style={{ '--column-widths': columnWidths.map((width) => `${width}px`).join(' '), '--grid-width': `${columnWidths.reduce((sum, width) => sum + width, 0)}px`,
       '--graph-row-height': `${graphRowHeight}px` } as CSSProperties}>
@@ -195,7 +199,7 @@ export function CommitTable({ repo, store, state, open, searchMarks }: {
         const isSearchMatch = searchOids.has(commit.oid);
         const commitRefs = refs.get(commit.oid);
         const target: Target = { kind: 'commit', name: commit.oid, oid: commit.oid, parents: commit.parents };
-        return <Fragment key={commit.oid}>{spacer}<div id={`commit-row-${index}`} data-commit-index={index}
+        return <Fragment key={commit.oid}>{spacer}<div id={`${rowPrefix}-commit-row-${index}`} data-commit-index={index}
           data-search-match={isSearchMatch || undefined}
           className={`grid-row commit-row${isActive ? ' selected' : ''}${isSearchMatch ? ' search-match' : ''}`} role="row" aria-selected={isActive} aria-rowindex={index + 2}
           onClick={() => { store.selectCommit(commit.oid); viewport.current?.focus({ preventScroll: true }); }}

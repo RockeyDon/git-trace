@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from '../../shared/project-scope';
 import { listenOutsideInteraction } from '../../shared/outside-interaction';
 import { submitFormWithKeyboard } from '../../shared/form-keyboard';
 import type { LibraryEntry } from './library';
@@ -13,6 +13,9 @@ export function LibraryDialog({ state, busy, error, counts, onSubmit, onClose }:
   counts?: { folders: number; projects: number };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -27,20 +30,23 @@ export function LibraryDialog({ state, busy, error, counts, onSubmit, onClose }:
   const nameError = deleting ? null : projectNameError(name);
   useLayoutEffect(() => {
     const element = dialog.current!;
+    if (!active) { element.close(); return; }
     restoreFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     element.showModal();
     if (deleting) cancel.current?.focus();
     else { input.current?.focus(); input.current?.select(); }
     return () => {
       element.close();
-      if (restoreFocus.current?.isConnected) restoreFocus.current.focus({ preventScroll: true });
+      if (activeRef.current && restoreFocus.current?.isConnected && !restoreFocus.current.closest('[hidden], [inert]')) {
+        restoreFocus.current.focus({ preventScroll: true });
+      }
     };
-  }, [deleting]);
+  }, [active, deleting]);
   useEffect(() => {
-    if (busy || deleting) return;
+    if (!active || busy || deleting) return;
     return listenOutsideInteraction(() => form.current ? [form.current] : [], onClose);
-  }, [busy, deleting, onClose]);
-  return createPortal(<dialog ref={dialog} className="operation-dialog library-dialog" aria-labelledby={titleId}
+  }, [active, busy, deleting, onClose]);
+  return <ProjectPortal><dialog ref={dialog} className="operation-dialog library-dialog" data-keyboard-tab-switch="true" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <form ref={form} className="operation-dialog-content" onKeyDown={event => submitFormWithKeyboard(event, deleting)} onSubmit={event => {
       event.preventDefault(); setTouched(true); if (!busy && !nameError) onSubmit(name);
@@ -62,5 +68,5 @@ export function LibraryDialog({ state, busy, error, counts, onSubmit, onClose }:
           {busy ? '处理中…' : title}</button>
       </footer>
     </form>
-  </dialog>, document.body);
+  </dialog></ProjectPortal>;
 }

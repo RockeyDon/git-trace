@@ -142,3 +142,26 @@ test('标签列表鼠标选择后方向键定位相邻标签', async ({ page }) 
   await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menu', { name: '操作：refs/tags/v0.1.1', exact: true })).toBeVisible();
 });
+
+test('聚焦已暂存文件后滚动到未暂存区域，后台刷新不会拉回', async ({ page }) => {
+  await page.goto('/?theme=dark&stress=1');
+  await page.getByRole('button', { name: '文件状态', exact: true }).click();
+  const staged = page.locator('[data-group="staged"] button[data-status-part="file"]');
+  await expect(staged).toHaveCount(3);
+  await mouseSelect(page, staged.nth(1));
+  await expect(staged.nth(1)).toBeFocused();
+  const list = page.locator('.worktree-list');
+  const bounds = await list.boundingBox();
+  if (!bounds) throw new Error('文件列表不可见');
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.wheel(0, 900);
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(900);
+  const heading = page.locator('[data-group="unstaged"] .worktree-group-heading');
+  await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(bounds.y + bounds.height);
+  const requests = await page.evaluate(() => window.__demoCalls.filter(call => call.command === 'load_file_status').length);
+  await expect.poll(() => page.evaluate(() => window.__demoCalls.filter(call => call.command === 'load_file_status').length), { timeout: 5000 })
+    .toBeGreaterThan(requests);
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(900);
+  await expect(staged.nth(1)).toBeFocused();
+  await expect(staged.nth(1)).toHaveAttribute('aria-pressed', 'true');
+});

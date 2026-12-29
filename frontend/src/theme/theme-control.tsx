@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useProjectActive } from '../shared/project-scope';
 import { IconButton } from '../shared/icon-button';
 import { Icon } from '../shared/icons';
 import { listenOutsideInteraction } from '../shared/outside-interaction';
@@ -13,6 +14,9 @@ const options = [
 ] as const;
 
 export function ThemeControl({ above = false }: { above?: boolean }) {
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const state = useTheme();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -23,13 +27,14 @@ export function ThemeControl({ above = false }: { above?: boolean }) {
   const cancelled = useRef(false);
   const keyboard = useRef(false);
   const clear = () => { clearTimeout(timer.current); timer.current = undefined; };
+  useEffect(() => { if (!active) { clear(); cancelled.current = true; setOpen(false); } }, [active]);
   const close = (restore = true) => {
     setOpen(false);
-    if (restore) root.current?.querySelector<HTMLElement>(':scope > button')?.focus();
+    if (restore && active) root.current?.querySelector<HTMLElement>(':scope > button')?.focus();
   };
   const begin = () => {
     clear(); held.current = false; cancelled.current = false;
-    timer.current = setTimeout(() => { timer.current = undefined; held.current = true; setOpen(true); }, 500);
+    timer.current = setTimeout(() => { timer.current = undefined; if (activeRef.current) { held.current = true; setOpen(true); } }, 500);
   };
   const cancel = () => { if (timer.current) { cancelled.current = true; clear(); } };
   const choose = (mode: ThemeMode) => { close(); void themeStore.save(mode); };
@@ -39,10 +44,10 @@ export function ThemeControl({ above = false }: { above?: boolean }) {
     return () => { clear(); window.removeEventListener('blur', blur); };
   }, []);
   useEffect(() => {
-    if (!open) return;
+    if (!active || !open) return;
     menu.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
     return listenOutsideInteraction(() => root.current ? [root.current] : [], () => setOpen(false));
-  }, [open]);
+  }, [active, open]);
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;

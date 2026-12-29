@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import type { JSX } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive, useProjectScope } from '../../shared/project-scope';
 import { shortRef } from './defaults';
 import { OperationActionsContext, type FormProps } from './form-controls';
 import { MergeForm, RebaseForm, ResetForm, RevertForm } from './history-forms';
@@ -26,6 +26,8 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
   dialog: DialogState; busy: boolean; progress: string[]; submit: FormProps['submit']; onClose: () => void; onReload: () => Promise<Context | null>;
   cancellation: CancellationState | null; onCancelExecution: () => void;
 }) {
+  const active = useProjectActive();
+  const project = useProjectScope();
   const { kind, target, context, error } = dialog;
   const ref = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -38,11 +40,13 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
   const destructive = dangerous.has(kind);
   const title = useId();
   useLayoutEffect(() => {
-    const modal = ref.current!;
+    const modal = ref.current;
+    if (!modal) return;
+    if (!active) { modal.close(); return; }
     modal.showModal();
     cancel.current?.focus({preventScroll: true});
     return () => modal.close();
-  }, [destructive]);
+  }, [destructive, active, project?.portalHost]);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -55,14 +59,15 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
     };
   }, []);
   useLayoutEffect(() => {
-    if (!context || initialized.current) return;
+    if (!active || !context || initialized.current) return;
     initialized.current = true;
     if (destructive) { cancel.current?.focus({ preventScroll: true }); return; }
     if (userMoved.current) return;
     ref.current?.querySelector<HTMLElement>('input:not([readonly]):not(:disabled), textarea:not([readonly]):not(:disabled), [role="combobox"]')
       ?.focus({ preventScroll: true });
-  }, [context, destructive]);
+  }, [active, context, destructive]);
   useLayoutEffect(() => {
+    if (!active) return;
     if (busy) cancel.current?.focus({ preventScroll: true });
     else if (previouslyBusy.current && error) {
       const field = ref.current?.querySelector<HTMLElement>('input:not([readonly]):not(:disabled), textarea:not([readonly]):not(:disabled)');
@@ -74,7 +79,7 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
       }
     }
     previouslyBusy.current = busy;
-  }, [busy, error, destructive]);
+  }, [active, busy, error, destructive]);
   const Form = forms[kind];
   const conflict = context?.state && kind !== 'continue' && kind !== 'abort';
   const branchMoved = context && target?.oid && (target.kind === 'localBranch' || target.kind === 'remoteBranch')
@@ -93,7 +98,8 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
     {cancellation?.phase === 'accepted' && <p role="status">已请求取消，正在等待执行结束。已完成的改动不会自动撤销。</p>}
     {progress.length > 1 && <details><summary>查看输出</summary><pre>{progress.join('\n')}</pre></details>}
   </section>;
-  return createPortal(<dialog ref={ref} className="operation-dialog" data-keyboard-overlay="true" aria-labelledby={title} onSubmitCapture={() => {
+  return <ProjectPortal><dialog ref={ref} className="operation-dialog" data-keyboard-overlay="true"
+    data-keyboard-tab-switch={busy || !destructive ? 'true' : undefined} aria-labelledby={title} onSubmitCapture={() => {
     const active = document.activeElement;
     executionOrigin.current = active instanceof HTMLElement ? active : null;
     executionSelection.current = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
@@ -119,7 +125,7 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
         <p>{context.identityIssue}</p>
         <button className="operation-button" type="button" disabled={busy} onClick={() => {
           onClose();
-          window.dispatchEvent(new Event('identity-open'));
+          window.dispatchEvent(new CustomEvent('identity-open', { detail: { runtimeId: project?.runtimeId } }));
         }}>选择提交身份</button>
       </div>}
       {error && <p className="operation-note" data-danger role="alert">{error}</p>}
@@ -132,5 +138,5 @@ export function OperationDialog({ dialog, busy, progress, cancellation, submit, 
           : <p className="operation-note" role="status">正在读取仓库状态…</p>}
       {!showForm && <>{progressContent}<footer className="operation-actions">{cancelAction}</footer></>}
     </div>
-  </dialog>, document.body);
+  </dialog></ProjectPortal>;
 }

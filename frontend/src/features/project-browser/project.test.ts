@@ -35,8 +35,8 @@ describe('project form contracts', () => {
     vi.mocked(invoke).mockResolvedValueOnce({ path: '/repos/app', name: 'app', isRepository: false, existingId: null });
     expect((await inspectProject('/repos/app')).isRepository).toBe(false);
     expect(invoke).toHaveBeenLastCalledWith('library_inspect_project', { path: '/repos/app' });
-    vi.mocked(invoke).mockResolvedValueOnce({ version: 2, entries: [] });
-    expect(await addProject('folder', '项目', '/repos/app')).toEqual({ version: 2, entries: [] });
+    vi.mocked(invoke).mockResolvedValueOnce({ version: 3, entries: [] });
+    expect(await addProject('folder', '项目', '/repos/app')).toEqual({ version: 3, entries: [] });
     expect(invoke).toHaveBeenLastCalledWith('library_add_project', { parentId: 'folder', name: '项目', path: '/repos/app' });
     vi.mocked(invoke).mockResolvedValueOnce(null);
     await expect(addProject(null, '项目', '/repos/app')).rejects.toThrow();

@@ -2,7 +2,7 @@
 
 ### 提交历史工作台
 - **入口**: `frontend/src/features/history/index.ts` 的 `HistoryWorkspace`；详见 `frontend/concept-map.md`
-- **描述**: 在独立项目窗口呈现分页提交图、可展开引用与可调整的详情和差异面板，历史工具栏按任务排列推拉获取与低频筛选。
+- **描述**: 每个项目标签保留分页提交图、筛选、滚动与详情布局，后台操作独立执行，焦点和快捷键跟随活动标签。
 - **更新**: 2026-12-29
 
 ### 只读仓库历史
@@ -22,8 +22,8 @@
 
 ### 交互命令终端
 - **入口**: `desktop/src/commands/` 与 `frontend/src/features/commands/`
-- **描述**: 在项目仓库启动独立 PTY，输出确认限制在途数据，自然退出关闭后端会话并保留终端画面。
-- **更新**: 2026-12-24
+- **描述**: 各项目独立 PTY 按输出确认限流，关闭前检查前台进程组、Shell 替换与后台子进程，自然退出保留画面。
+- **更新**: 2026-12-29
 
 ### 仓库侧栏数据
 - **入口**: `desktop/src/sidebar.rs`，对应前端 `frontend/src/features/repository-sidebar/`
@@ -32,13 +32,18 @@
 
 ### 项目库
 - **入口**: `desktop/src/project_library.rs` 与 `frontend/src/features/project-browser/`
-- **描述**: 用虚拟文件夹平铺整理各 worktree，导入同仓库条目，保存名称与网格位置并原子持久化。
-- **更新**: 2026-12-24
+- **描述**: 用虚拟文件夹平铺整理 worktree，原子持久化名称与网格位置，逐版迁移至支持可选退出会话的 v3。
+- **更新**: 2026-12-29
 
 ### 项目窗口
 - **入口**: `desktop/src/project_windows.rs` 与 `frontend/src/app/window-entry.tsx`
-- **描述**: 启动项目浏览器，按工作区复用独立窗口，隔离 Git 操作、文件快照和终端生命周期。
-- **更新**: 2026-12-23
+- **描述**: 单窗口常驻项目库，按规范工作区路径复用项目标签，以运行时标识隔离 Git、快照和终端。
+- **更新**: 2026-12-29
+
+### 项目关闭与会话恢复
+- **入口**: `desktop/src/project_windows.rs`、`project_library.rs` 与 `frontend/src/app/tab-session.ts`
+- **描述**: 关闭事务校验操作、草稿和终端任务，确认退出后先保存有序标签与活动项再退出。启动先消费恢复记录，最近关闭仅存内存。
+- **更新**: 2026-12-29
 
 ### 本地仓库识别
 - **入口**: `desktop/src/repository.rs` 的 `Repository`
@@ -47,8 +52,8 @@
 
 ### Worktree 管理
 - **入口**: `desktop/src/worktrees.rs` 与 `desktop/src/worktree_commands.rs`
-- **描述**: 发现同仓库 worktree，创建分支和目录，校验删除快照并协调窗口、终端与项目记录。
-- **更新**: 2026-12-24
+- **描述**: 发现和创建 worktree，删除前预留对应项目运行时并确认草稿与终端任务，成功后统一清理标签和项目记录。
+- **更新**: 2026-12-29
 
 ### 共享仓库写入协调
 - **入口**: `desktop/src/repository_locks.rs` 与 `desktop/src/operations/mod.rs`
@@ -82,7 +87,7 @@
 
 ### 键盘快捷键与焦点
 - **入口**: `frontend/src/shared/shortcuts.tsx`、`shortcut-keys.ts` 与 `frontend/src/app/app.tsx`
-- **描述**: 按浮层、控件、区域和应用分发动作，Cmd 数字开关面板，刷新恢复逻辑对象及文字选区；快捷键帮助按上下文展示。
+- **描述**: 按活动标签和浮层分发动作，支持标签切换、关闭及重开，Cmd 数字开关面板，F6包含标签栏，帮助跟随上下文。
 - **更新**: 2026-12-29
 
 ### 鼠标与键盘接续

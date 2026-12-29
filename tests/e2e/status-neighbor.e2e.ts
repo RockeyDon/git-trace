@@ -50,7 +50,7 @@ for (const selectedIndex of [2, 3]) {
     const expectedId = selectedIndex === 2 ? 'd' : 'c';
     await expect(diff).toContainText(`neighbor-${expectedId}`);
     await expect.poll(() => page.evaluate(() => window.__demoCalls.filter(call => call.command === 'load_worktree_diff').at(-1)?.args))
-      .toEqual({ snapshotId: 'after', entryId: expectedId });
+      .toEqual({ runtimeId: 'demo-project-1', snapshotId: 'after', entryId: expectedId });
     await expect(diff).toBeFocused();
     await page.keyboard.press('Escape');
     const neighbor = page.locator(`.file-row[data-focus-key="status:unstaged:${expectedId}.txt"]`);

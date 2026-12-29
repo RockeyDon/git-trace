@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from '../../shared/project-scope';
 import { IconButton } from '../../shared/icon-button';
 import { Icon } from '../../shared/icons';
 import type { Shell } from './terminal-session';
@@ -12,11 +12,13 @@ const maximumHeight = 300;
 export function ShellPicker({ visible, shells, selected, scanning, error, onScan, onSelect }: {
   visible: boolean; shells: Shell[]; selected?: Shell; scanning: boolean; error?: string; onScan(): void; onSelect(shell: Shell): void;
 }) {
+  const active = useProjectActive();
+  useLayoutEffect(() => { if (!active) setOpen(false); }, [active]);
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
-  const show = open && visible;
+  const show = active && open && visible;
 
   useLayoutEffect(() => { if (!visible) setOpen(false); }, [visible]);
 
@@ -110,7 +112,7 @@ export function ShellPicker({ visible, shells, selected, scanning, error, onScan
       }}>
       <span className="command-shell-label">Shell</span>{selected && <span className="truncate">{selected.name}</span>}<Icon name="chevronDown" />
     </button>
-    {show && createPortal(<section ref={panelRef} id={panelId} className="command-shell-picker" role="menu" data-keyboard-overlay="true"
+    {show && <ProjectPortal><section ref={panelRef} id={panelId} className="command-shell-picker" role="menu" data-keyboard-overlay="true"
       tabIndex={-1} aria-labelledby={`${panelId}-title`} onKeyDown={event => {
         if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
           event.preventDefault(); event.stopPropagation();
@@ -148,6 +150,6 @@ export function ShellPicker({ visible, shells, selected, scanning, error, onScan
           <span className="command-shell-path" id={`${panelId}-path-${index}`}>{shell.path}</span>
         </li>)}
       </ul>
-    </section>, document.body)}
+    </section></ProjectPortal>}
   </>;
 }

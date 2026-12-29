@@ -24,10 +24,11 @@ use tauri_plugin_dialog::DialogExt;
 #[tauri::command]
 async fn load_history(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     cursor: Option<Cursor>,
     filter: Option<HistoryFilter>,
 ) -> Result<History, String> {
-    run_git(window, move |project| {
+    run_git(window, runtime_id, move |project| {
         project.repository.load_history(cursor, filter)
     })
     .await
@@ -36,10 +37,11 @@ async fn load_history(
 #[tauri::command]
 async fn locate_history(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     oid: String,
     cursor: Cursor,
 ) -> Result<Option<HistoryLocation>, String> {
-    run_git(window, move |project| {
+    run_git(window, runtime_id, move |project| {
         project.repository.locate_history(&oid, cursor)
     })
     .await
@@ -48,11 +50,12 @@ async fn locate_history(
 #[tauri::command]
 async fn search_history(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     snapshot: Cursor,
     query: String,
     position: usize,
 ) -> Result<HistorySearch, String> {
-    run_git(window, move |project| {
+    run_git(window, runtime_id, move |project| {
         project
             .repository
             .search_history(snapshot, &query, position)
@@ -61,8 +64,11 @@ async fn search_history(
 }
 
 #[tauri::command]
-async fn open_repository_directory(window: tauri::WebviewWindow) -> Result<(), String> {
-    run_git(window, |project| {
+async fn open_repository_directory(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<(), String> {
+    run_git(window, runtime_id, |project| {
         let output = std::process::Command::new("/usr/bin/open")
             .arg(&project.repository.root)
             .output()
@@ -76,10 +82,11 @@ async fn open_repository_directory(window: tauri::WebviewWindow) -> Result<(), S
 #[tauri::command]
 async fn open_worktree_file(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     snapshot_id: String,
     entry_id: String,
 ) -> Result<(), String> {
-    run_git(window, move |project| {
+    run_git(window, runtime_id, move |project| {
         project
             .files
             .open_file(&project.repository, &snapshot_id, &entry_id)
@@ -88,59 +95,101 @@ async fn open_worktree_file(
 }
 
 #[tauri::command]
-async fn load_repository_info(window: tauri::WebviewWindow) -> Result<RepositoryInfo, String> {
-    run_git(window, |project| project.repository.load_repository_info()).await
+async fn load_repository_info(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<RepositoryInfo, String> {
+    run_git(window, runtime_id, |project| {
+        project.repository.load_repository_info()
+    })
+    .await
 }
 
 #[tauri::command]
-async fn load_local_branches(window: tauri::WebviewWindow) -> Result<LocalBranches, String> {
-    run_git(window, |project| project.repository.load_local_branches()).await
+async fn load_local_branches(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<LocalBranches, String> {
+    run_git(window, runtime_id, |project| {
+        project.repository.load_local_branches()
+    })
+    .await
 }
 
 #[tauri::command]
-async fn load_remote_branches(window: tauri::WebviewWindow) -> Result<Vec<SidebarRef>, String> {
-    run_git(window, |project| project.repository.load_remote_branches()).await
+async fn load_remote_branches(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<Vec<SidebarRef>, String> {
+    run_git(window, runtime_id, |project| {
+        project.repository.load_remote_branches()
+    })
+    .await
 }
 
 #[tauri::command]
-async fn load_tags(window: tauri::WebviewWindow) -> Result<Vec<SidebarRef>, String> {
-    run_git(window, |project| project.repository.load_tags()).await
+async fn load_tags(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<Vec<SidebarRef>, String> {
+    run_git(window, runtime_id, |project| project.repository.load_tags()).await
 }
 
 #[tauri::command]
-async fn load_stashes(window: tauri::WebviewWindow) -> Result<Vec<StashEntry>, String> {
-    run_git(window, |project| project.repository.load_stashes()).await
+async fn load_stashes(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<Vec<StashEntry>, String> {
+    run_git(window, runtime_id, |project| {
+        project.repository.load_stashes()
+    })
+    .await
 }
 
 #[tauri::command]
-async fn load_commit(window: tauri::WebviewWindow, oid: String) -> Result<CommitDetail, String> {
-    run_git(window, move |project| project.repository.load_commit(&oid)).await
+async fn load_commit(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+    oid: String,
+) -> Result<CommitDetail, String> {
+    run_git(window, runtime_id, move |project| {
+        project.repository.load_commit(&oid)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn load_file_diff(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     oid: String,
     file_index: usize,
 ) -> Result<FileDiff, String> {
-    run_git(window, move |project| {
+    run_git(window, runtime_id, move |project| {
         project.repository.load_file_diff(&oid, file_index)
     })
     .await
 }
 
 #[tauri::command]
-async fn load_file_status(window: tauri::WebviewWindow) -> Result<FileStatus, String> {
-    run_git(window, |project| project.files.load(&project.repository)).await
+async fn load_file_status(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<FileStatus, String> {
+    run_git(window, runtime_id, |project| {
+        project.files.load(&project.repository)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn load_worktree_diff(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     snapshot_id: String,
     entry_id: String,
 ) -> Result<FileDiff, String> {
-    run_git(window, move |project| {
+    run_git(window, runtime_id, move |project| {
         project
             .files
             .diff(&project.repository, &snapshot_id, &entry_id)
@@ -151,15 +200,19 @@ async fn load_worktree_diff(
 #[tauri::command]
 async fn set_file_staged(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     snapshot_id: String,
     entry_id: String,
     staged: bool,
 ) -> Result<FileStatus, String> {
-    run_git(window, move |project| {
+    let app = window.app_handle().clone();
+    run_git(window, runtime_id, move |project| {
         let _guard = project.operations.mutation_guard()?;
-        project
+        let result = project
             .files
-            .set_staged(&project.repository, &snapshot_id, &entry_id, staged)
+            .set_staged(&project.repository, &snapshot_id, &entry_id, staged);
+        let _ = project_windows::repository_changed(&app, &project.repository);
+        result
     })
     .await
 }
@@ -167,29 +220,35 @@ async fn set_file_staged(
 #[tauri::command]
 async fn set_file_group_staged(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     snapshot_id: String,
     group: String,
     staged: bool,
 ) -> Result<FileStatus, String> {
-    run_git(window, move |project| {
+    let app = window.app_handle().clone();
+    run_git(window, runtime_id, move |project| {
         let _guard = project.operations.mutation_guard()?;
         let group = match group.as_str() {
             "staged" => file_status::Group::Staged,
             "unstaged" => file_status::Group::Unstaged,
             _ => return Err("无效的文件分组。".into()),
         };
-        project
-            .files
-            .set_group_staged(&project.repository, &snapshot_id, group, staged)
+        let result =
+            project
+                .files
+                .set_group_staged(&project.repository, &snapshot_id, group, staged);
+        let _ = project_windows::repository_changed(&app, &project.repository);
+        result
     })
     .await
 }
 
 async fn run_git<T: Send + 'static>(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     task: impl FnOnce(&ProjectRuntime) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let project = project_windows::resolve(&window)?;
+    let project = project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || task(&project))
         .await
         .map_err(|error| format!("Git worker failed: {error}"))?
@@ -206,6 +265,19 @@ fn main() {
             let path = app.path().app_data_dir()?.join("projects.json");
             app.manage(project_library::LibraryState::new(path));
             let menu = tauri::menu::Menu::default(app.handle())?;
+            // Tauri inserts Close Window in both File and Window. Let the web tab shortcut own Cmd+W.
+            let close_label = tauri::menu::PredefinedMenuItem::close_window(app, None)?.text()?;
+            for item in menu.items()? {
+                if let Some(submenu) = item.as_submenu() {
+                    for child in submenu.items()? {
+                        if let Some(predefined) = child.as_predefined_menuitem() {
+                            if predefined.text()? == close_label {
+                                submenu.remove(predefined)?;
+                            }
+                        }
+                    }
+                }
+            }
             let project_browser = tauri::menu::MenuItem::with_id(
                 app,
                 "project-browser",
@@ -237,7 +309,7 @@ fn main() {
                     state.close_requested(window, api)
                 }
                 tauri::WindowEvent::Destroyed => {
-                    state.destroyed(window.label());
+                    state.shutdown();
                     if window.app_handle().webview_windows().is_empty() {
                         window.app_handle().exit(0);
                     }
@@ -257,7 +329,14 @@ fn main() {
             identity::identity_confirm,
             identity::identity_select,
             project_windows::window_context,
+            project_windows::session_load,
             project_windows::project_open,
+            project_windows::project_reopen,
+            project_windows::project_close_prepare,
+            project_windows::project_close_cancel,
+            project_windows::project_close_commit,
+            project_windows::application_exit_prepare,
+            project_windows::application_exit_commit,
             project_windows::show_project_browser,
             project_library::library_load,
             project_library::library_create_folder,
@@ -319,12 +398,9 @@ fn main() {
                 }
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
-                if !app.state::<ProjectWindows>().prepare_exit() {
+                if !app.state::<ProjectWindows>().exit_committed() {
                     api.prevent_exit();
-                    let _ = app.emit(
-                        "project-close-blocked",
-                        "Git 操作正在执行，请等待完成后再退出。",
-                    );
+                    let _ = app.emit("application-exit-requested", ());
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {

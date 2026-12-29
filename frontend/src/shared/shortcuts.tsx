@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton } from './icon-button';
-import { chordLabel, isEditing, matchesChord, orderShortcutCandidates, shortcutDefinitions, shortcutScope, shortcutWindow } from './shortcut-keys';
+import { chordLabel, isEditing, isShortcutOwnerActive, matchesChord, orderShortcutCandidates,
+  shortcutAllowedInOverlay, shortcutDefinitions, shortcutScope, shortcutWindow } from './shortcut-keys';
 import type { ShortcutCandidate, ShortcutDefinition, ShortcutId } from './shortcut-keys';
 import { listenOutsideInteraction } from './outside-interaction';
+import { useProjectScope } from './project-scope';
 import './shortcuts.css';
 
 export { shortcutAria, shortcutLabel } from './shortcut-keys';
@@ -12,20 +14,25 @@ type Handler = (event: KeyboardEvent) => boolean | void;
 export type ShortcutOptions = {
   enabled?: boolean; scope?: string; allowInInput?: boolean; priority?: number; disabledReason?: string; target?: () => HTMLElement | null;
 };
-type Registration = { id: ShortcutId; handler: Handler; options: ShortcutOptions };
-type HelpContext = { window: 'library' | 'project'; scope?: string; object: string; overlay?: string; entries: Registration[]; origin: HTMLElement | null };
+type Registration = { id: ShortcutId; handler: Handler; options: ShortcutOptions; projectOwner: ReturnType<typeof useProjectScope> };
+export type ShortcutActiveEntry = { kind: 'library' | 'project'; id: string };
+type HelpContext = {
+  window: 'library' | 'project'; scope?: string; object: string; overlay?: string; overlayKind: 'operation' | 'modal' | null;
+  entries: Registration[]; origin: HTMLElement | null;
+};
 type Shortcuts = { registrations: Map<symbol, Registration>; showHelp: () => void };
 const ShortcutContext = createContext<Shortcuts | null>(null);
 
 export function useShortcut(id: ShortcutId, handler: Handler, options: ShortcutOptions = {}) {
   const context = useContext(ShortcutContext);
-  const latest = useRef({ id, handler, options });
-  latest.current = { id, handler, options };
+  const projectOwner = useProjectScope();
+  const latest = useRef({ id, handler, options, projectOwner });
+  latest.current = { id, handler, options, projectOwner };
   useEffect(() => {
     if (!context) throw new Error('Missing ShortcutProvider');
     const token = Symbol(id);
     const registration = { get id() { return latest.current.id; }, get handler() { return latest.current.handler; },
-      get options() { return latest.current.options; } };
+      get options() { return latest.current.options; }, get projectOwner() { return latest.current.projectOwner; } };
     context.registrations.set(token, registration);
     return () => { context.registrations.delete(token); };
   }, [context, id]);
@@ -36,7 +43,8 @@ const visible = (element: Element) => element.getClientRects().length > 0 && !el
 const overlayOf = (element: Element | null) => element?.closest<HTMLElement>(overlaySelector) ?? null;
 const isWindowRoot = (target: Element | null) => !target || target === document.body || target === document.documentElement
   || target === document.getElementById('root');
-const libraryRoot = () => document.querySelector<HTMLElement>('.project-browser[data-keyboard-scope="library"]');
+const libraryRoot = () => Array.from(document.querySelectorAll<HTMLElement>('.project-browser[data-keyboard-scope="library"]')).find(visible);
+const overlayKind = (overlay: HTMLElement | null) => overlay ? overlay.dataset.keyboardTabSwitch === 'true' ? 'operation' : 'modal' : null;
 
 function topOverlay(target: Element | null) {
   const overlays = Array.from(document.querySelectorAll<HTMLElement>(overlaySelector)).filter(visible);
@@ -64,24 +72,25 @@ function ownerDistance(target: Element | null, owner: HTMLElement | null) {
 }
 
 type Candidate = ShortcutCandidate & { entry: Registration };
-function candidatesFor(registrations: Iterable<Registration>, target: Element | null, overlay: HTMLElement | null) {
+function candidatesFor(registrations: Iterable<Registration>, target: Element | null, overlay: HTMLElement | null, activeRuntimeId?: string | null) {
   const scope = regionScope(target);
   const candidates: Candidate[] = [];
   for (const entry of registrations) {
+    if (!isShortcutOwnerActive(entry.projectOwner, activeRuntimeId)) continue;
     const owner = entry.options.target?.() ?? null;
     const ownsLibraryWindow = !overlay && scope === 'library' && isWindowRoot(target) && owner !== null && owner === libraryRoot();
     if (entry.options.target && (!owner || !owner.contains(target) && !ownsLibraryWindow)) continue;
     if (entry.options.scope && entry.options.scope !== scope) continue;
     const ownedByOverlay = Boolean(overlay && owner && (overlay === owner || overlay.contains(owner)));
-    if (overlay && !ownedByOverlay) continue;
+    if (overlay && !ownedByOverlay && !shortcutAllowedInOverlay(entry.id, overlayKind(overlay))) continue;
     candidates.push({ id: entry.id, chord: shortcutDefinitions[entry.id].chord, scope: entry.options.scope, owner,
       layer: ownedByOverlay ? 'overlay' : owner ? 'control' : entry.options.scope ? 'region' : 'application',
-      enabled: entry.options.enabled, priority: entry.options.priority, distance: ownerDistance(target, owner), entry });
+      enabled: entry.options.enabled, priority: entry.options.priority, distance: ownerDistance(target, owner), projectOwner: entry.projectOwner, entry });
   }
   return orderShortcutCandidates(candidates);
 }
 
-const scopeNames: Record<string, string> = { library: '项目库', sidebar: '仓库导航', history: '提交历史', status: '文件状态', commands: '终端' };
+const scopeNames: Record<string, string> = { tabs: '标签栏', library: '项目库', sidebar: '仓库导航', history: '提交历史', status: '文件状态', commands: '终端' };
 const actionObjects: Partial<Record<ShortcutId, string>> = {
   'content.find': '查找当前列表或 Diff 的内容，关闭后返回来源。',
   'selection.copy': '引用复制完整名称，提交复制完整 ID。历史文件复制相对路径，工作区文件复制绝对路径。',
@@ -95,12 +104,20 @@ const actionObjects: Partial<Record<ShortcutId, string>> = {
   'library.paste': '把待移动条目放入当前文件夹。',
 };
 
-export function ShortcutProvider({ children }: { children: ReactNode }) {
+export function ShortcutProvider({ children, activeEntry }: { children: ReactNode; activeEntry?: ShortcutActiveEntry }) {
   const [help, setHelp] = useState<HelpContext | null>(null);
   const helpRef = useRef(help);
   helpRef.current = help;
   const lastScope = useRef<string | undefined>(undefined);
   const lastObject = useRef<HTMLElement | null>(null);
+  const activeEntryRef = useRef(activeEntry);
+  if (activeEntryRef.current?.id !== activeEntry?.id || activeEntryRef.current?.kind !== activeEntry?.kind) {
+    lastScope.current = undefined;
+    lastObject.current = null;
+  }
+  activeEntryRef.current = activeEntry;
+  const activeRuntimeId = () => activeEntryRef.current?.id;
+  useEffect(() => { setHelp(null); }, [activeEntry?.id, activeEntry?.kind]);
   const [context] = useState<Shortcuts>(() => ({ registrations: new Map(), showHelp: () => {
     if (helpRef.current) return;
     const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -109,9 +126,10 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
     const subject = regionScope(origin) || overlay ? origin : lastObject.current ?? origin;
     const object = subject?.getAttribute('data-reference-name') ?? subject?.getAttribute('aria-label') ?? subject?.getAttribute('title')
       ?? subject?.textContent?.trim().slice(0, 100) ?? '当前窗口';
-    setHelp({ window: document.querySelector('.project-browser') ? 'library' : 'project', scope, object,
+    setHelp({ window: activeEntryRef.current?.kind ?? (libraryRoot() ? 'library' : 'project'), scope, object, overlayKind: overlayKind(overlay),
       overlay: overlay?.getAttribute('aria-label') ?? overlay?.querySelector('h2, h3, strong')?.textContent ?? (overlay ? '当前浮层' : undefined),
-      entries: [...context.registrations.values()].filter(entry => !entry.options.target || Boolean(entry.options.target()?.contains(subject)))
+      entries: [...context.registrations.values()].filter(entry => isShortcutOwnerActive(entry.projectOwner, activeRuntimeId())
+        && (!entry.options.target || Boolean(entry.options.target()?.contains(subject))))
         .map(entry => ({ ...entry, options: { ...entry.options } })), origin });
   } }));
   useEffect(() => {
@@ -142,7 +160,8 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       const target = event.target instanceof Element ? event.target : null;
       const overlay = topOverlay(target);
       const terminal = Boolean(target?.closest('.command-terminal'));
-      const candidates = candidatesFor(context.registrations.values(), target, overlay).filter(({ entry }) => {
+      const registrations = [...context.registrations.values()].filter(entry => isShortcutOwnerActive(entry.projectOwner, activeRuntimeId()));
+      const candidates = candidatesFor(registrations, target, overlay, activeRuntimeId()).filter(({ entry }) => {
         const definition: ShortcutDefinition = shortcutDefinitions[entry.id];
         return matchesChord(event, definition.chord) && (!terminal || definition.terminal)
           && (!isEditing(target) || (entry.options.allowInInput ?? definition.allowInInput));
@@ -152,7 +171,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
         if (entry.handler(event) === false) continue;
         event.preventDefault(); event.stopPropagation(); return;
       }
-      if (overlay && Object.values(shortcutDefinitions).some(definition => matchesChord(event, definition.chord))) {
+      if (overlay && registrations.some(entry => matchesChord(event, shortcutDefinitions[entry.id].chord))) {
         event.preventDefault(); event.stopPropagation();
       }
     };
@@ -199,7 +218,7 @@ function ShortcutHelp({ context, onClose }: { context: HelpContext; onClose: () 
   });
   const groups = [...new Set(entries.map(([, entry]) => entry.group))];
   const reason = (id: ShortcutId) => {
-    if (context.overlay && id !== 'app.help' && id !== 'app.projectBrowser') return '浮层打开时停用后台操作，请先完成或退出当前浮层。';
+    if (!shortcutAllowedInOverlay(id, context.overlayKind)) return '浮层打开时停用后台操作，请先完成或退出当前浮层。';
     if (context.scope === 'commands' && id.startsWith('repository.')) return '终端输入区保留当前组合键，请先切到仓库内容区域。';
     const registrations = context.entries.filter(entry => entry.id === id && (!entry.options.scope || entry.options.scope === context.scope));
     if (registrations.length && registrations.every(entry => entry.options.enabled === false)) {
@@ -209,7 +228,7 @@ function ShortcutHelp({ context, onClose }: { context: HelpContext; onClose: () 
   };
   return createPortal(<dialog ref={dialog} className="shortcut-help" aria-labelledby={title} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header><h2 id={title}>键盘快捷键</h2></header>
-    <div className="shortcut-help-content"><p className="shortcut-help-context">{context.window === 'library' ? '项目库窗口' : '项目工作台'}
+    <div className="shortcut-help-content"><p className="shortcut-help-context">{context.window === 'library' ? '项目库' : '项目工作台'}
       {context.scope && ` · ${scopeNames[context.scope] ?? context.scope}`}{context.overlay && ` · ${context.overlay}`}</p>
       <p className="shortcut-help-object">当前对象 · {context.object}</p>
       {groups.map(group => <section key={group}><h3>{group}</h3><dl>
@@ -220,6 +239,7 @@ function ShortcutHelp({ context, onClose }: { context: HelpContext; onClose: () 
       <section><h3>当前内容的操作规则</h3><dl>
         <div><dt>列表内移动、翻页与首末定位</dt><dd><kbd>方向键 · PageUp/Down · Home/End</kbd></dd></div>
         <div><dt>进入控件和离开菜单，退出最上层浮层</dt><dd><kbd>Tab · ⇧Tab · Esc</kbd></dd></div>
+        {context.scope === 'tabs' && <div><dt>切换标签与首末定位</dt><dd><kbd>← · → · Home · End</kbd></dd></div>}
         {context.scope !== 'commands' && <div><dt>打开当前条目的操作菜单</dt><dd><kbd>⇧F10 · ContextMenu</kbd></dd></div>}
         {context.scope === 'status' && <><div><dt>暂存或取消暂存焦点文件</dt><dd><kbd>Space</kbd></dd></div>
           <div><dt>列表方向键同步选择与 Diff，输入框方向键编辑文字</dt><dd /></div></>}

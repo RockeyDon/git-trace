@@ -85,7 +85,7 @@ test('引用浮层阻断后台快捷键与历史鼠标菜单取消回源', async
   await page.keyboard.press('Meta+2');
   await page.keyboard.press('Meta+Shift+f');
   await expect(overlay).toBeFocused();
-  await expect(page.locator('#dock-file-status')).toHaveAttribute('data-closed', 'true');
+  await expect(page.locator('.project-view:not([hidden]) [id$="dock-file-status"]')).toHaveAttribute('data-closed', 'true');
   expect(await countCalls(page, 'execute_operation')).toBe(0);
   await page.keyboard.press('Escape');
   await expect(badge).toBeFocused();

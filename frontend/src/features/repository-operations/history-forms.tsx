@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { historyApi } from '../history/api';
+import { createHistoryApi } from '../history/api';
+import { useProjectScope } from '../../shared/project-scope';
 import { headLabel, operationDefaults } from './defaults';
 import { Fields, Note, SelectField, TextField, type FormProps } from './form-controls';
 import type { OperationRequest } from './types';
@@ -23,6 +24,8 @@ export function RebaseForm({ context, target, busy, submit }: FormProps) {
 }
 
 export function RevertForm({ context, target, busy, submit }: FormProps) {
+  const scope = useProjectScope();
+  const [historyApi] = useState(() => createHistoryApi(scope?.runtimeId));
   const [loaded, setLoaded] = useState<{ parents?: readonly string[]; error?: string }>({});
   const [attempt, setAttempt] = useState(0);
   const [mainline, setMainline] = useState('');

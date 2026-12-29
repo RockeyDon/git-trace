@@ -2,7 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type LibraryPosition = { column: number; row: number };
 export type LibraryEntry = { id: string; kind: 'folder' | 'project'; name: string; parentId: string | null; path?: string; position: LibraryPosition };
-export type Library = { version: 2; entries: LibraryEntry[] };
+export type LastSession = { projects: { name: string; path: string; libraryId?: string }[]; active: string };
+export type Library = { version: 3; entries: LibraryEntry[]; lastSession?: LastSession };
 
 function validPosition(value: unknown): value is LibraryPosition {
   if (!value || typeof value !== 'object') return false;
@@ -14,7 +15,7 @@ function validPosition(value: unknown): value is LibraryPosition {
 export function validateLibrary(value: unknown): Library {
   if (!value || typeof value !== 'object') throw new Error('项目库返回了无效数据。');
   const library = value as Record<string, unknown>;
-   if (library.version !== 2 || !Array.isArray(library.entries)) throw new Error('项目库格式不受支持。');
+  if (library.version !== 3 || !Array.isArray(library.entries)) throw new Error('项目库格式不受支持。');
   const ids = new Set<string>();
   const entries: LibraryEntry[] = library.entries.map(value => {
     if (!value || typeof value !== 'object') throw new Error('项目库包含无效条目。');
@@ -43,7 +44,27 @@ export function validateLibrary(value: unknown): Library {
       parent = ancestor.parentId;
     }
   }
-  return { version: 2, entries };
+  const lastSession = library.lastSession == null ? undefined : validateLastSession(library.lastSession);
+  return { version: 3, entries, ...(lastSession ? { lastSession } : {}) };
+}
+
+function validateLastSession(value: unknown): LastSession {
+  if (!value || typeof value !== 'object') throw new Error('项目恢复会话格式无效。');
+  const session = value as Record<string, unknown>;
+  if (!Array.isArray(session.projects) || typeof session.active !== 'string') throw new Error('项目恢复会话格式无效。');
+  const paths = new Set<string>();
+  const projects = session.projects.map(value => {
+    if (!value || typeof value !== 'object') throw new Error('项目恢复会话包含无效项目。');
+    const project = value as Record<string, unknown>;
+    if (typeof project.name !== 'string' || !project.name.trim() || typeof project.path !== 'string' || !project.path
+      || paths.has(project.path) || (project.libraryId != null && (typeof project.libraryId !== 'string' || !project.libraryId))) {
+      throw new Error('项目恢复会话包含无效项目。');
+    }
+    paths.add(project.path);
+    return { name: project.name, path: project.path, ...(typeof project.libraryId === 'string' ? { libraryId: project.libraryId } : {}) };
+  });
+  if (session.active !== 'library' && !paths.has(session.active)) throw new Error('项目恢复会话的活动项目不存在。');
+  return { projects, active: session.active };
 }
 
 export async function loadLibrary(): Promise<Library> { return validateLibrary(await invoke('library_load')); }

@@ -38,7 +38,7 @@ describe('worktree command contracts', () => {
   });
 
   it('requires successful create results to identify a project record', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ library: { version: 2, entries: [] }, entryId: 'missing' });
+    vi.mocked(invoke).mockResolvedValueOnce({ library: { version: 3, entries: [] }, entryId: 'missing' });
     await expect(createWorktree({ id: 'source', name: 'feature', path: '/feature', branchMode: 'new', branch: 'feature', startPoint: 'HEAD' }))
       .rejects.toThrow('缺少 worktree');
   });

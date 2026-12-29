@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { ProjectPortal, useProjectActive } from './project-scope';
 import { listenOutsideInteraction, registerFloatingPanel, withinFloatingBoundary } from './outside-interaction';
 import './context-menu.css';
 import { focusAdjacentAfter, isPlainActivation } from './keyboard-focus';
@@ -9,11 +9,14 @@ type Props<T extends string> = { x: number; y: number; label: string; trigger?: 
   onChoose: (action: T) => void; onClose: (restoreFocus?: boolean) => void };
 
 export function ContextMenu<T extends string>({x, y, label, trigger, includeTriggerBoundary = false, items, onChoose, onClose}: Props<T>) {
+  const active = useProjectActive();
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   useLayoutEffect(() => {
-    const element = panel.current!;
+    if (!active) { close.current(false); return; }
+    const element = panel.current;
+    if (!element) return;
     const place = () => {
       element.style.left = `${Math.max(4, Math.min(x, window.innerWidth - element.offsetWidth - 4))}px`;
       element.style.top = `${Math.max(4, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
@@ -40,8 +43,8 @@ export function ContextMenu<T extends string>({x, y, label, trigger, includeTrig
       document.removeEventListener("visibilitychange", hidden);
       document.removeEventListener("scroll", scroll, true);
     };
-  }, [trigger, x, y, includeTriggerBoundary]);
-  return createPortal(<div ref={panel} role="menu" aria-label={label} tabIndex={-1} data-keyboard-overlay="true" className="context-menu" onKeyDown={event => {
+  }, [active, trigger, x, y, includeTriggerBoundary]);
+  return <ProjectPortal><div ref={panel} role="menu" aria-label={label} tabIndex={-1} data-keyboard-overlay="true" className="context-menu" onKeyDown={event => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); onClose(true); return; }
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault(); event.stopPropagation();
@@ -69,5 +72,5 @@ export function ContextMenu<T extends string>({x, y, label, trigger, includeTrig
       }}>
       <span>{item.label}</span>{item.shortcut && <span style={{ marginInlineStart: 'auto', paddingInlineStart: 24 }}>{item.shortcut}</span>}
     </button>)}
-  </div>, document.body);
+  </div></ProjectPortal>;
 }

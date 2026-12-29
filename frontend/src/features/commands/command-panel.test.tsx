@@ -15,6 +15,7 @@ vi.mock('react', async importOriginal => ({
 }));
 
 vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn() }));
+vi.mock('../../shared/project-scope', () => ({ useProjectActive: () => true, useProjectScope: () => null }));
 vi.mock('../../theme/runtime', () => ({ useTheme: () => ({ resolved: 'light' }) }));
 
 beforeEach(() => {

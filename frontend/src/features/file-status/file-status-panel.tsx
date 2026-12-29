@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useProjectActive, useProjectScope, useProjectInvoke } from '../../shared/project-scope';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { VirtualDiff } from '../../shared/virtual-diff';
 import { useElementSize } from '../../shared/element-size';
@@ -10,7 +10,7 @@ import { ResizeHandle } from '../../shared/resize-handle';
 import { startFocusedPolling } from './focus-poll';
 import { useRepositoryOperations, type Target } from '../repository-operations';
 import { setTerminalDrag } from '../../shared/terminal-drag';
-import { createFileStatusStore, entryPath, statusLabel } from './file-status-store';
+import { createFileStatusStore, createStatusApi, entryPath, statusLabel } from './file-status-store';
 import { STATUS_HEADING_HEIGHT, STATUS_ROW_HEIGHT, statusGroupLayout, statusRowWindow } from './file-status-window';
 import { statusFocusIndex, statusNavigationIndex, type StatusFocus } from './file-status-focus';
 import { shortcutAria, shortcutLabel, useShortcut } from '../../shared/shortcuts';
@@ -23,10 +23,18 @@ import './file-status.css';
 const statusIcons: Record<string, IconName> = { A: 'stage', D: 'unstage', M: 'edit', T: 'edit', R: 'rename', C: 'copy' };
 
 export function FileStatusPanel({ open }: { open: boolean }) {
-  const [store] = useState(() => createFileStatusStore());
+  const project = useProjectScope();
+  const active = useProjectActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const invoke = useProjectInvoke();
+  const [store] = useState(() => createFileStatusStore(createStatusApi(project?.runtimeId)));
   const operations = useRepositoryOperations();
   const identity = useIdentity();
   const [message, setMessage] = useState('');
+  const reportDraft = project?.reportDraft;
+  useEffect(() => { reportDraft?.(message.trim().length > 0); }, [message, reportDraft]);
+  useEffect(() => () => reportDraft?.(false), [reportDraft]);
   const [composerHeight, setComposerHeight] = useState(210);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -50,8 +58,8 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const heading = useId();
   const diffHeading = useId();
-  const [panel, size] = useElementSize<HTMLElement>(open);
-  const [list, listSize] = useElementSize<HTMLDivElement>(open && Boolean(state.snapshot?.entries.length));
+  const [panel, size] = useElementSize<HTMLElement>(open && active);
+  const [list, listSize] = useElementSize<HTMLDivElement>(active && open && Boolean(state.snapshot?.entries.length));
   const [scrollTop, setScrollTop] = useState(0);
   const revealedSelection = useRef<string | null>(null);
   const statusGroups = useMemo(() => statusGroupLayout(state.snapshot?.entries ?? [], listSize.height), [state.snapshot?.entries, listSize.height]);
@@ -67,11 +75,11 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   const previousIndex = useRef(0);
   useLayoutEffect(() => { store.setRepositoryBusy(operations.busy); }, [operations.busy, store]);
   useLayoutEffect(() => {
-    if (!searchOpen || !query.trim() || !matches.length) return;
+    if (!active || !searchOpen || !query.trim() || !matches.length) return;
     const index = matches[0];
     focusRow({ index, part: 'file' }, false);
     void store.select(orderedEntries[index]);
-  }, [query, searchOpen]);
+  }, [active, query, searchOpen]);
   function openSearch() {
     restoreFocus.current = false;
     pendingFocus.current = null;
@@ -83,16 +91,16 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     return true;
   }, { scope: 'status', enabled: open, priority: 20, target: () => panel.current });
   useLayoutEffect(() => {
-    if (!diffRequested.current || !open) return;
+    if (!active || !diffRequested.current || !open) return;
     const root = panel.current?.querySelector<HTMLElement>('.worktree-diff');
-    const active = document.activeElement;
-    if (active !== document.body && !root?.contains(active)) { diffRequested.current = false; return; }
+    const focused = document.activeElement;
+    if (focused !== document.body && !root?.contains(focused)) { diffRequested.current = false; return; }
     root?.querySelector<HTMLElement>('.diff-scroll')?.focus({ preventScroll: true });
     if (state.diff.kind === 'ready' || state.diff.kind === 'error') diffRequested.current = false;
-  }, [state.diff, open]);
+  }, [active, state.diff, open]);
   useLayoutEffect(() => {
-    if (operations.committing) commitCancel.current?.focus({ preventScroll: true });
-  }, [operations.committing]);
+    if (active && operations.committing) commitCancel.current?.focus({ preventScroll: true });
+  }, [active, operations.committing]);
   useLayoutEffect(() => {
     const pointer = (event: PointerEvent) => {
       const row = event.target instanceof Element ? event.target.closest('button[data-status-index]') : null;
@@ -103,22 +111,25 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   }, [list]);
   const rovingEntry = orderedEntries[statusFocusIndex(orderedEntries, focusedEntry ?? state.selected, previousIndex.current)];
   useLayoutEffect(() => {
-    const focusComposer = () => {
-      if (!open) return;
+    const focusComposer = (event: Event) => {
+      if ((event as CustomEvent<{ runtimeId?: string }>).detail?.runtimeId !== project?.runtimeId) return;
+      if (!active || !open) return;
       restoreFocus.current = false;
       pendingFocus.current = null;
       composer.current?.focus();
     };
     window.addEventListener('composer-focus', focusComposer);
     return () => window.removeEventListener('composer-focus', focusComposer);
-  }, [open]);
+  }, [active, open, project?.runtimeId]);
   useLayoutEffect(() => {
-    if (!open) { restoreFocus.current = false; pendingFocus.current = null; return; }
+    if (!active || !open) { restoreFocus.current = false; pendingFocus.current = null; return; }
     if (!restoreFocus.current) return;
     const index = statusFocusIndex(orderedEntries, focusedEntry, previousIndex.current);
-    if (index >= 0) focusRow({ index, part: 'file' });
-    else composer.current?.focus();
-  }, [orderedEntries, open]);
+    if (index < 0) { composer.current?.focus(); return; }
+    const button = list.current?.querySelector<HTMLButtonElement>(`button[data-status-index="${index}"][data-status-part="file"]`);
+    if (button && button === document.activeElement) return;
+    focusRow({ index, part: 'file' });
+  }, [active, orderedEntries, open]);
   useShortcut('status.stageAll', () => {
     if (!open || state.loading || state.operation || operations.busy || state.loadError) return false;
     if (!state.snapshot?.entries.some(entry => entry.group === 'unstaged' && entry.actionable)) return false;
@@ -142,18 +153,18 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   }, { enabled: open, scope: 'status' });
   useLayoutEffect(() => {
     const target = pendingFocus.current;
-    if (!target) return;
+    if (!active || !target) return;
     const button = list.current?.querySelector<HTMLButtonElement>(`button[data-status-index="${target.index}"][data-status-part="${target.part}"]`);
     if (button) {
       button.focus({ preventScroll: true });
       pendingFocus.current = null;
     }
-  }, [focusedEntry, scrollTop, orderedEntries, list]);
+  }, [active, focusedEntry, scrollTop, orderedEntries, list]);
   useLayoutEffect(() => {
     const element = list.current;
     const selected = state.selected;
     if (!open) revealedSelection.current = null;
-    if (!element || !selected || element.clientHeight === 0) return;
+    if (!active || !element || !selected || element.clientHeight === 0) return;
     const selectionKey = JSON.stringify([selected.group, selected.path]);
     if (revealedSelection.current === selectionKey) return;
     const group = statusGroups.find(group => group.group === selected.group);
@@ -164,7 +175,7 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     if (top < element.scrollTop + STATUS_HEADING_HEIGHT) element.scrollTop = Math.max(0, top - STATUS_HEADING_HEIGHT);
     else if (top + STATUS_ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + STATUS_ROW_HEIGHT - element.clientHeight;
     setScrollTop(element.scrollTop);
-  }, [list, open, state.selected?.group, state.selected?.path, statusGroups, listSize.height]);
+  }, [active, list, open, state.selected?.group, state.selected?.path, statusGroups, listSize.height]);
   const [listRatio, setListRatio] = useState(.38);
   const width = Math.max(0, size.width - 6);
   const minimum = Math.min(135, Math.floor(width / 2));
@@ -173,14 +184,21 @@ export function FileStatusPanel({ open }: { open: boolean }) {
   useLayoutEffect(() => {
     if (!open) return;
     void store.open();
-    const stop = startFocusedPolling(window, () => void store.poll());
-    return () => { stop(); store.close(); };
+    return () => store.close();
   }, [open, store]);
   useLayoutEffect(() => {
-    const refresh = () => { if (open) void store.poll(); };
+    if (!open || !active) return;
+    void store.poll();
+    return startFocusedPolling(window, () => void store.poll());
+  }, [active, open, store]);
+  useLayoutEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent<{ runtimeId?: string }>).detail?.runtimeId !== project?.runtimeId) return;
+      if (open && active) void store.poll();
+    };
     window.addEventListener('gittrace:repository-changed', refresh);
     return () => window.removeEventListener('gittrace:repository-changed', refresh);
-  }, [open, store]);
+  }, [active, open, store, project?.runtimeId]);
   useLayoutEffect(() => {
     if (message.trim() && draftIdentityRevision.current === null && identity.state?.revision && !identity.loading) {
       draftIdentityRevision.current = identity.state.revision;
@@ -236,9 +254,9 @@ export function FileStatusPanel({ open }: { open: boolean }) {
       commitInFlight.current = false;
       setCommitProgress(null);
       requestAnimationFrame(() => {
-        if (!composer.current || !panel.current?.isConnected || panel.current.closest('[inert]')) return;
-        const active = document.activeElement;
-        if (active !== document.body && active !== composer.current && active !== commitCancel.current) return;
+        if (!activeRef.current || !composer.current || !panel.current?.isConnected || panel.current.closest('[inert]')) return;
+        const focused = document.activeElement;
+        if (focused !== document.body && focused !== composer.current && focused !== commitCancel.current) return;
         composer.current.focus({ preventScroll: true });
         if (composer.current.value) composer.current.setSelectionRange(commitSelection.current.start, commitSelection.current.end);
       });
@@ -261,7 +279,7 @@ export function FileStatusPanel({ open }: { open: boolean }) {
     setFocusedEntry(entry);
     setScrollTop(element.scrollTop);
     const button = element.querySelector<HTMLButtonElement>(`button[data-status-index="${target.index}"][data-status-part="${target.part}"]`);
-    if (button && focus) {
+    if (activeRef.current && button && focus) {
       button.focus({ preventScroll: true });
       pendingFocus.current = null;
     }

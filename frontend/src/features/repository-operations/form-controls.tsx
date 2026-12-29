@@ -1,7 +1,8 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { listenOutsideInteraction, registerFloatingPanel } from '../../shared/outside-interaction';
 import { submitFormWithKeyboard } from '../../shared/form-keyboard';
+import { useProjectActive } from '../../shared/project-scope';
 
 export type Choice = { value: string; label: string; disabled?: boolean; reason?: string };
 export const OperationActionsContext = createContext<{ cancel: ReactNode; progress: ReactNode } | null>(null);
@@ -14,6 +15,7 @@ export function SelectField({ label, choices, value, onChange, disabled, searcha
   label: string; choices: readonly Choice[]; value: string; onChange: (value: string) => void; disabled?: boolean;
   searchable?: boolean; searchPlaceholder?: string;
 }) {
+  const projectActive = useProjectActive();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -22,6 +24,7 @@ export function SelectField({ label, choices, value, onChange, disabled, searcha
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState('');
   const [position, setPosition] = useState<CSSProperties>({});
+  useEffect(() => { if (!projectActive) setExpanded(false); }, [projectActive]);
   const selected = choices.findIndex(choice => choice.value === value);
   const filtered = choices.filter(choice => choice.label.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const setOpen = () => {
@@ -98,7 +101,7 @@ export function SelectField({ label, choices, value, onChange, disabled, searcha
       disabled={disabled || !choices.length} onClick={() => opened ? setExpanded(false) : setOpen()} onKeyDown={keyDown}>
       <span id={`${id}-value`}>{choices[selected]?.label ?? '未选择'}</span><span aria-hidden="true">▾</span>
     </button>
-    {opened && <div ref={panel} className="operation-options" data-keyboard-overlay="true" style={position} onKeyDown={keyDown}>
+    {opened && <div ref={panel} className="operation-options" data-keyboard-overlay="true" data-keyboard-tab-switch="true" style={position} onKeyDown={keyDown}>
       {searchable && <input ref={search} className="operation-input operation-option-search" aria-label={`搜索${label}`} placeholder={searchPlaceholder}
         value={query} aria-controls={id} aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
         onChange={event => {

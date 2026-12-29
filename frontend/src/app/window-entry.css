@@ -6,3 +6,50 @@
   width: max-content; max-width: calc(100% - 32px); padding: 12px 16px; border: 1px solid var(--button-border); border-radius: 6px;
   background: var(--button-bg); box-shadow: 0 4px 18px var(--popup-shadow); }
 .window-notice button { flex: none; color: var(--blue); border: 0; background: transparent; cursor: pointer; }
+.application-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--canvas); }
+.project-tabs { --tab-strip: color-mix(in srgb, var(--window-bg) 92%, var(--fg)); --tab-surface: var(--window-bg);
+  position: relative; flex: none; min-width: 0; padding-top: 7px; background: var(--tab-strip); }
+.project-tabs:has(.project-tab-library[aria-selected='true']) { --tab-surface: var(--panel-header); }
+.project-tabs::after { content: ''; position: absolute; right: 0; bottom: 0; left: 0; height: 1px; background: var(--line); pointer-events: none; }
+.project-tabs-list { --library-tab-width: 96px; position: relative; z-index: 1; display: flex; align-items: flex-end; min-width: 0; padding: 0 10px;
+  overflow-x: auto; scroll-padding-inline: calc(var(--library-tab-width) + 20px) 10px; scrollbar-width: none; }
+.project-tabs-list::-webkit-scrollbar { display: none; }
+.project-tab-item { position: relative; display: flex; align-items: center; flex: 1 1 180px; min-width: 128px; max-width: 240px; height: 34px;
+  border-radius: 10px 10px 0 0; }
+.project-tab-item:not(.is-active):hover { background: color-mix(in srgb, var(--fg) 6%, var(--tab-strip)); }
+.project-tab-item:not(.is-active)::after { content: ''; position: absolute; top: 10px; right: 0; width: 1px; height: 14px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent); pointer-events: none; }
+.project-tab-item:has(+ .is-active)::after, .project-tab-item:not(.is-active):hover::after,
+.project-tab-item:not(.is-active):has(+ .project-tab-item:hover)::after, .project-tab-item:last-child:not(.is-active)::after { opacity: 0; }
+.project-tab-item.is-active { z-index: 1; background: var(--tab-surface); }
+.project-tab-item.is-active::before, .project-tab-item.is-active::after { content: ''; position: absolute; bottom: 0;
+  width: 10px; height: 10px; pointer-events: none; }
+.project-tab-item.is-active::before { left: -10px; background: radial-gradient(circle at 0 0, transparent 9px, var(--tab-surface) 9.5px); }
+.project-tab-item.is-active::after { right: -10px; background: radial-gradient(circle at 100% 0, transparent 9px, var(--tab-surface) 9.5px); }
+.project-tab-item.project-tab-library-item { position: sticky; left: 10px; z-index: 2; flex: none; width: var(--library-tab-width); min-width: 0;
+  margin-right: 10px; background: var(--tab-strip); }
+.project-tab-library-item.is-active { background: var(--tab-surface); }
+.project-tab { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; background: transparent;
+  color: var(--muted); white-space: nowrap; cursor: pointer; }
+.project-tab[aria-selected='true'] { color: var(--fg); }
+.project-tab:focus-visible { outline: none; }
+.project-tab-item:has(.project-tab:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.project-tab-library { padding: 0 12px; }
+.project-tab-icon { display: grid; flex: none; color: var(--icon); }
+.project-tab-icon .icon { width: 15px; height: 15px; }
+.project-tab[aria-selected='true'] .project-tab-icon { color: var(--blue); }
+.project-tab-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-tab-branch { flex: 0 2 auto; min-width: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
+.project-tab-close { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-right: 4px; padding: 0; border: 0; border-radius: 50%;
+  color: var(--muted); background: transparent; cursor: pointer; opacity: 0; transition: opacity .12s ease, background-color .12s ease; }
+.project-tab-close .icon { width: 12px; height: 12px; }
+.project-tab-item.is-active .project-tab-close, .project-tab-item:hover .project-tab-close, .project-tab-item:focus-within .project-tab-close { opacity: 1; }
+.project-tab-item:not(.is-active):not(:hover):not(:focus-within) .project-tab-close { pointer-events: none; }
+.project-tab-close:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.project-tab-state { flex: none; font-size: 10px; color: var(--blue); }
+.project-tab-state.is-error { color: var(--error-fg); }
+.project-views { position: relative; flex: 1; min-height: 0; min-width: 0; }
+.project-view { height: 100%; min-height: 0; }
+.project-view[hidden] { display: none; }
+.project-portal-host { display: contents; }
+.tab-close-projects { margin: 0; padding-left: 22px; max-height: 200px; overflow-y: auto; }

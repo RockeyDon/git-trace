@@ -383,8 +383,11 @@ fn requires_identity(request: &OperationRequest) -> bool {
 }
 
 #[tauri::command]
-pub async fn operation_context(window: tauri::WebviewWindow) -> Result<Context, String> {
-    let project = crate::project_windows::resolve(&window)?;
+pub async fn operation_context(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<Context, String> {
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || project.operations.context(&project.repository))
         .await
         .map_err(|error| format!("Operation worker failed: {error}"))?
@@ -393,11 +396,12 @@ pub async fn operation_context(window: tauri::WebviewWindow) -> Result<Context, 
 #[tauri::command]
 pub async fn execute_operation(
     window: tauri::WebviewWindow,
+    runtime_id: String,
     token: String,
     request: OperationRequest,
     on_progress: Channel<OperationProgress>,
 ) -> Result<OperationResult, String> {
-    let project = crate::project_windows::resolve(&window)?;
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     let app = window.app_handle().clone();
     let progress = bounded_progress(move |progress| on_progress.send(progress).map_err(|_| ()));
     let changed_project = Arc::clone(&project);
@@ -417,16 +421,23 @@ pub async fn execute_operation(
 }
 
 #[tauri::command]
-pub async fn repository_state(window: tauri::WebviewWindow) -> Result<RepositoryState, String> {
-    let project = crate::project_windows::resolve(&window)?;
+pub async fn repository_state(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+) -> Result<RepositoryState, String> {
+    let project = crate::project_windows::resolve(&window, &runtime_id)?;
     tauri::async_runtime::spawn_blocking(move || context::repository_state(&project.repository))
         .await
         .map_err(|error| format!("Repository state worker failed: {error}"))?
 }
 
 #[tauri::command]
-pub fn cancel_operation(window: tauri::WebviewWindow, token: String) -> Result<bool, String> {
-    crate::project_windows::resolve(&window)?
+pub fn cancel_operation(
+    window: tauri::WebviewWindow,
+    runtime_id: String,
+    token: String,
+) -> Result<bool, String> {
+    crate::project_windows::resolve(&window, &runtime_id)?
         .operations
         .cancel(&token)
 }

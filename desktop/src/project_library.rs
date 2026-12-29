@@ -13,6 +13,24 @@ use uuid::Uuid;
 pub struct Library {
     pub version: u32,
     pub entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_session: Option<LastSession>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SavedProject {
+    pub name: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LastSession {
+    pub projects: Vec<SavedProject>,
+    pub active: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -56,13 +74,33 @@ pub struct LibraryState {
 impl Default for Library {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             entries: Vec::new(),
+            last_session: None,
         }
     }
 }
 
 impl LibraryState {
+    pub fn consume_session(&self) -> Result<Option<LastSession>, String> {
+        let mut cached = self.library.lock().map_err(|_| "项目库状态不可用。")?;
+        self.ensure_loaded(&mut cached)?;
+        let mut candidate = cached.as_ref().expect("loaded project library").clone();
+        let session = candidate.last_session.take();
+        if session.is_some() {
+            self.save(&candidate)?;
+            *cached = Some(candidate);
+        }
+        Ok(session)
+    }
+
+    pub fn save_session(&self, session: LastSession) -> Result<(), String> {
+        self.update(move |library| {
+            library.last_session = Some(session);
+            Ok(())
+        })?;
+        Ok(())
+    }
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -380,8 +418,9 @@ impl LibraryState {
 fn decode_library(bytes: &[u8]) -> Result<(Library, bool), String> {
     let mut document: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    let migrated = document.get("version").and_then(serde_json::Value::as_u64) == Some(1);
-    if migrated {
+    let version = document.get("version").and_then(serde_json::Value::as_u64);
+    let migrated = matches!(version, Some(1 | 2));
+    if version == Some(1) {
         let entries = document
             .get_mut("entries")
             .and_then(serde_json::Value::as_array_mut)
@@ -405,6 +444,9 @@ fn decode_library(bytes: &[u8]) -> Result<(Library, bool), String> {
             *offset = offset.checked_add(1).ok_or("项目库条目过多。")?;
         }
         document["version"] = 2.into();
+    }
+    if migrated {
+        document["version"] = 3.into();
     }
     serde_json::from_value(document)
         .map(|library| (library, migrated))
@@ -482,8 +524,23 @@ fn validate_parent(library: &Library, parent_id: Option<&str>) -> Result<(), Str
 }
 
 fn validate(library: &Library) -> Result<(), String> {
-    if library.version != 2 {
+    if library.version != 3 {
         return Err(format!("不支持的项目库版本 {}。", library.version));
+    }
+    if let Some(session) = &library.last_session {
+        let mut paths = HashSet::new();
+        for project in &session.projects {
+            validate_name(&project.name)?;
+            if project.library_id.as_deref().is_some_and(str::is_empty) {
+                return Err("恢复会话的项目记录 ID 为空。".into());
+            }
+            if !Path::new(&project.path).is_absolute() || !paths.insert(project.path.as_str()) {
+                return Err("恢复会话的项目路径无效或重复。".into());
+            }
+        }
+        if session.active != "library" && !paths.contains(session.active.as_str()) {
+            return Err("恢复会话的活动项目不存在。".into());
+        }
     }
     let mut ids = HashMap::new();
     let mut names = HashSet::new();

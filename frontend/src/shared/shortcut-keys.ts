@@ -2,7 +2,8 @@ export type KeyChord = { key: string; meta?: boolean; ctrl?: boolean; alt?: bool
 export type KeyInput = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'> & { code?: string };
 
 export function matchesChord(event: KeyInput, chord: KeyChord) {
-  const keyMatches = event.key.toLowerCase() === chord.key.toLowerCase() || /^\d$/.test(chord.key) && event.code === `Digit${chord.key}`;
+  const code = /^\d$/.test(chord.key) ? `Digit${chord.key}` : ({ '[': 'BracketLeft', ']': 'BracketRight' } as Record<string, string>)[chord.key];
+  const keyMatches = event.key.toLowerCase() === chord.key.toLowerCase() || Boolean(code && event.code === code);
   return keyMatches && event.metaKey === Boolean(chord.meta)
     && event.ctrlKey === Boolean(chord.ctrl) && event.altKey === Boolean(chord.alt) && event.shiftKey === Boolean(chord.shift);
 }
@@ -22,7 +23,11 @@ export type ShortcutDefinition = {
 };
 export const shortcutDefinitions = {
   'app.help': { label: '快捷键帮助', group: '应用与工作台', chord: { key: '/', meta: true }, allowInInput: true, terminal: true },
-  'app.projectBrowser': { label: '打开项目库窗口', group: '应用与工作台', chord: { key: 'o', meta: true, shift: true }, documentOnly: true },
+  'app.projectBrowser': { label: '切到项目库', group: '标签页', chord: { key: 'o', meta: true, shift: true }, allowInInput: true, terminal: true },
+  'app.tabsPrevious': { label: '上一个标签', group: '标签页', chord: { key: '[', meta: true, shift: true }, allowInInput: true, terminal: true },
+  'app.tabsNext': { label: '下一个标签', group: '标签页', chord: { key: ']', meta: true, shift: true }, allowInInput: true, terminal: true },
+  'app.tabsClose': { label: '关闭当前项目标签', group: '标签页', chord: { key: 'w', meta: true }, allowInInput: true, terminal: true },
+  'app.tabsReopen': { label: '重新打开刚关闭的项目', group: '标签页', chord: { key: 't', meta: true, shift: true }, allowInInput: true, terminal: true },
   'panel.toggleSidebar': { label: '显示或收起侧栏', group: '应用与工作台', chord: { key: '1', meta: true }, allowInInput: true, terminal: true },
   'panel.toggleStatus': { label: '显示或收起文件状态', group: '应用与工作台', chord: { key: '2', meta: true }, allowInInput: true, terminal: true },
   'panel.toggleHistory': { label: '显示或收起提交历史', group: '应用与工作台', chord: { key: '3', meta: true }, allowInInput: true, terminal: true },
@@ -33,7 +38,7 @@ export const shortcutDefinitions = {
   'panel.commands': { label: '聚焦终端', group: '应用与工作台', chord: { key: '4', meta: true, shift: true }, allowInInput: true, terminal: true },
   'panel.next': { label: '下一个主要区域', group: '应用与工作台', chord: { key: 'F6' }, allowInInput: true, terminal: true },
   'panel.previous': { label: '上一个主要区域', group: '应用与工作台', chord: { key: 'F6', shift: true }, allowInInput: true, terminal: true },
-  'view.refresh': { label: '重新读取窗口数据', group: '应用与工作台', chord: { key: 'r', meta: true }, allowInInput: true, terminal: true },
+  'view.refresh': { label: '重新读取当前入口数据', group: '应用与工作台', chord: { key: 'r', meta: true }, allowInInput: true, terminal: true },
   'composer.focus': { label: '编辑提交说明', group: '提交', chord: { key: 'm', meta: true, shift: true }, allowInInput: true, terminal: true },
   'identity.open': { label: '选择提交身份', group: '提交', chord: { key: 'i', meta: true, shift: true }, allowInInput: true, terminal: true },
   'commit.submit': { label: '提交说明编辑器内提交', group: '提交', chord: { key: 'Enter', meta: true } },
@@ -55,20 +60,31 @@ export const shortcutLabel = (id: ShortcutId | 'sidebar.search') => chordLabel(s
 export const shortcutAria = (id: ShortcutId | 'sidebar.search') => chordAria(shortcutDefinitions[id === 'sidebar.search' ? 'content.find' : id].chord);
 
 export type ShortcutLayer = 'application' | 'region' | 'control' | 'overlay';
+export type ShortcutProjectOwner = { runtimeId: string; active: boolean };
 export type ShortcutCandidate = {
   id: string; chord: KeyChord; scope?: string; layer: ShortcutLayer; owner?: unknown; enabled?: boolean; priority?: number; distance?: number;
+  projectOwner?: ShortcutProjectOwner | null;
 };
 const layerOrder: Record<ShortcutLayer, number> = { application: 0, region: 1, control: 2, overlay: 3 };
 
+export function isShortcutOwnerActive(owner: ShortcutProjectOwner | null | undefined, activeRuntimeId?: string | null) {
+  return !owner || owner.active && (activeRuntimeId === undefined || owner.runtimeId === activeRuntimeId);
+}
+
+export function shortcutAllowedInOverlay(id: ShortcutId, overlay: 'operation' | 'modal' | null) {
+  return !overlay || id === 'app.help' || overlay === 'operation' && (id.startsWith('app.tabs') || id === 'app.projectBrowser');
+}
+
 export function orderShortcutCandidates<T extends ShortcutCandidate>(candidates: readonly T[]): T[] {
-  const enabled = candidates.filter(candidate => candidate.enabled !== false);
+  const active = candidates.filter(candidate => isShortcutOwnerActive(candidate.projectOwner));
+  const enabled = active.filter(candidate => candidate.enabled !== false);
   for (let index = 0; index < enabled.length; index++) {
     const entry = enabled[index];
     const duplicate = enabled.slice(index + 1).find(other => other.layer === entry.layer && other.scope === entry.scope
       && other.owner === entry.owner && chordAria(other.chord).toLowerCase() === chordAria(entry.chord).toLowerCase());
     if (duplicate) throw new Error(`快捷键注册冲突：${entry.id} 与 ${duplicate.id}，作用域 ${entry.scope ?? 'application'}，${chordLabel(entry.chord)}`);
   }
-  return [...candidates].sort((a, b) => layerOrder[b.layer] - layerOrder[a.layer] || (a.distance ?? 0) - (b.distance ?? 0)
+  return active.sort((a, b) => layerOrder[b.layer] - layerOrder[a.layer] || (a.distance ?? 0) - (b.distance ?? 0)
     || Number(a.enabled === false) - Number(b.enabled === false)
     || (b.priority ?? 0) - (a.priority ?? 0));
 }

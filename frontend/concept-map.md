@@ -32,8 +32,8 @@
 
 ### 工作台浮层
 - **入口**: `src/app/app.tsx` 的 `ProjectWorkspace`
-- **描述**: 控制侧栏、文件状态、历史和命令的显示，相邻面板可拖拽并适配窄窗口。
-- **更新**: 2026-12-23
+- **描述**: 各工作台独立保留侧栏、文件状态、历史和命令的展开与拖拽布局，面板展开状态和标签激活分别管理。
+- **更新**: 2026-12-29
 
 ### 仓库操作入口
 - **入口**: `src/features/repository-operations/provider.tsx`、`menu.ts`、各类操作表单
@@ -47,8 +47,8 @@
 
 ### 命令面板
 - **入口**: `src/features/commands/command-panel.tsx`、`terminal-session.ts`
-- **描述**: 挂载 xterm，管理 Shell 切换、会话代次、输出消费确认和终端尺寸。
-- **更新**: 2026-12-22
+- **描述**: 每个运行时保留 xterm、Shell 和输出确认，后台继续接收输出，尺寸调整与焦点跟随活动标签。
+- **更新**: 2026-12-29
 
 ### 文件状态面板
 - **入口**: `src/features/file-status/file-status-panel.tsx` 的 `FileStatusPanel`、`file-status-store.ts` 的 `createFileStatusStore`
@@ -77,13 +77,18 @@
 
 ### 窗口入口
 - **入口**: `src/app/window-entry.tsx` 的 `App`
-- **描述**: 按后端窗口上下文挂载浏览器或项目工作台，接收项目更名和执行中关闭提示。
-- **更新**: 2026-12-23
+- **描述**: 单窗口常驻项目库和各项目工作台，协调标签激活、关闭确认、最近关闭及退出会话。
+- **更新**: 2026-12-29
+
+### 项目标签隔离
+- **入口**: `src/app/project-tabs.tsx` 与 `src/shared/project-scope.tsx`
+- **描述**: 项目运行时隔离IPC、Portal和状态汇报，活动标签独占焦点与快捷键，隐藏标签保留表单及工作台状态。
+- **更新**: 2026-12-29
 
 ### Worktree 管理
 - **入口**: `src/features/project-browser/worktree-dialog.tsx` 与 `worktree.ts`
-- **描述**: 按分支、位置和名称创建 worktree，显示删除检查与重试，平铺管理独立条目。
-- **更新**: 2026-12-24
+- **描述**: 按分支、位置和名称创建 worktree，删除复用项目关闭确认与预留令牌，失败保留确认入口并可重试。
+- **更新**: 2026-12-29
 
 ### 项目添加表单
 - **入口**: `src/features/project-browser/project-dialog.tsx` 与 `project.ts`
@@ -107,7 +112,7 @@
 
 ### 快捷键作用域
 - **入口**: `src/shared/shortcuts.tsx`、`shortcut-keys.ts` 与 `form-keyboard.ts`
-- **描述**: 按浮层、控件、区域和应用明确优先级及冲突，帮助按上下文说明对象、禁用原因和终端例外，并支持 Esc/点外关闭。
+- **描述**: 按活动标签、浮层及区域分发动作，输入框与终端支持标签快捷键，确认框优先，帮助显示上下文与禁用原因。
 - **更新**: 2026-12-29
 
 ### 面板焦点恢复

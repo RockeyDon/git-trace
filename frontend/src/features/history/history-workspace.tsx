@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useId, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { IconButton } from '../../shared/icon-button';
 import { PanelHeader } from '../../shared/panel-header';
 import { ResizeHandle } from '../../shared/resize-handle';
@@ -13,8 +13,12 @@ import { useSplit } from './use-split';
 import { useShortcut } from '../../shared/shortcuts';
 import { HistorySearch, type HistorySearchMarks } from './history-search';
 import './history.css';
+import { useProjectScope, useProjectActive } from '../../shared/project-scope';
 
 export function HistoryWorkspace({ open, store }: { open: boolean; store: HistoryStore }) {
+  const scope = useProjectScope();
+  const active = useProjectActive();
+  const headingId = useId();
   const state = useHistorySnapshot(store);
   const ops = useRepositoryOperations();
   const split = useSplit('y', .49, 145, 175);
@@ -25,7 +29,7 @@ export function HistoryWorkspace({ open, store }: { open: boolean; store: Histor
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMarks, setSearchMarks] = useState<HistorySearchMarks | null>(null);
   useShortcut('content.find', () => setSearchOpen(true), { scope: 'history', target: () => split.ref.current, priority: 10, enabled: open });
-  const focusGrid = () => split.ref.current?.querySelector<HTMLElement>('.history-scroll')?.focus({ preventScroll: true });
+  const focusGrid = () => active && split.ref.current?.querySelector<HTMLElement>('.history-scroll')?.focus({ preventScroll: true });
   const updateSearchMarks = useCallback((marks: HistorySearchMarks | null) => setSearchMarks(marks), []);
   const request = useRef(0);
   const canReveal = filter.scope !== 'all' || !filter.showRemotes;
@@ -50,6 +54,7 @@ export function HistoryWorkspace({ open, store }: { open: boolean; store: Histor
 
   useEffect(() => {
     const handleLocate = (event: Event) => {
+      if ((event as CustomEvent<{ runtimeId?: string }>).detail?.runtimeId !== scope?.runtimeId) return;
       const oid: unknown = (event as CustomEvent<{ oid?: string }>).detail?.oid;
       if (typeof oid === 'string') void locate(oid);
     };
@@ -58,7 +63,7 @@ export function HistoryWorkspace({ open, store }: { open: boolean; store: Histor
       request.current++;
       window.removeEventListener('gittrace:locate-history', handleLocate);
     };
-  }, [store]);
+  }, [store, scope?.runtimeId]);
 
   function changeFilter(next: HistoryFilter) {
     if (next.scope === filter.scope && next.showRemotes === filter.showRemotes) return;
@@ -74,8 +79,8 @@ export function HistoryWorkspace({ open, store }: { open: boolean; store: Histor
       event.preventDefault(); focusGrid();
     }
   }}>
-    <section className="history-panel" aria-labelledby="history-heading">
-      <PanelHeader id="history-heading" label="提交历史" icon="history" level={2} count={repo ? rowCount : undefined} countLabel={countLabel} primary>
+    <section className="history-panel" aria-labelledby={headingId}>
+      <PanelHeader id={headingId} label="提交历史" icon="history" level={2} count={repo ? rowCount : undefined} countLabel={countLabel} primary>
         <div className="history-toolbar" role="group" aria-label="历史操作与筛选">
           <div className="history-network-actions" role="group" aria-label="当前分支远程操作">
             <IconButton icon="arrowUp" label="推送当前分支" shortcut="repository.push" disabled={networkDisabled} onClick={() => ops.open('push')} />
